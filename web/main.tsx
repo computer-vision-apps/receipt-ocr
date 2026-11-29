@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api, documents, endpoint, writeHeaders, type Locale, type Receipt, type Summary, type Token } from './api';
+import { message, t } from './content';
+import { Preview } from './preview';
+import { Review } from './review';
+import './style.css';
+
+const MAX_BYTES = 8 * 1024 * 1024;
+
+function App() {
+  const [history, setHistory] = useState<Summary[]>([]);
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [active, setActive] = useState('');
+  const [locale, setLocale] = useState<Locale>('en-US');
+  const [file, setFile] = useState<File>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const [selected, setSelected] = useState<Token>();
+  const [dirty, setDirty] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  function updateSummary(item: Summary) {
+    setHistory(previous => [item, ...previous.filter(other => other.documentId !== item.documentId)]);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ documents: Summary[] }>(documents, { signal: controller.signal })
+      .then(result => setHistory(result.documents))
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    let delay: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const item = await api<Receipt>(endpoint(active), { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setReceipt(item);
+        updateSummary(item);
+        if (item.status === 'processing') delay = setTimeout(poll, 650);
+        else setAnnouncement(t(`status.${item.status}`));
+      } catch (failure) {
+        if (!controller.signal.aborted) setError((failure as Error).message);
+      }
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(delay); };
+  }, [active, refresh]);
+
+  function open(id: string) {
+    setError('');
+    setDirty(false);
+    setSelected(undefined);
+    setReceipt(undefined);
+    if (id === active) setRefresh(value => value + 1);
+    setActive(id);
+  }
+
+  async function importReceipt(sample: boolean) {
+    setError('');
+    setAnnouncement('');
+    setBusy(true);
+    try {
+      let body: Blob | undefined = file;
+      if (sample) {
+        try {
+          const response = await fetch('/samples/receipt.jpg');
+          if (!response.ok) throw new Error();
+          body = await response.blob();
+        } catch {
+          throw new Error('network');
+        }
+      }
+      if (!body || !body.size) throw new Error('empty_input');
+      if (body.size > MAX_BYTES) throw new Error('upload_limit');
+      const format = sample ? 'en-US' : locale;
+      if (sample) setLocale(format);
+      const result = await api<{ documentId: string }>(`${documents}?locale=${format}`, {
+        method: 'POST', headers: { ...writeHeaders, 'Content-Type': 'application/octet-stream' }, body,
+      });
+      open(result.documentId);
+      setFile(undefined);
+      if (fileInput.current) fileInput.current.value = '';
+      heading.current?.focus();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setBusy(true);
+    try {
+      await api<void>(endpoint(id), { method: 'DELETE', headers: writeHeaders });
+      setHistory(previous => previous.filter(item => item.documentId !== id));
+      open('');
+      setAnnouncement(t('deleted'));
+      heading.current?.focus();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void importReceipt(false);
+  }
+
+  const processing = !!active && (!receipt || receipt.status === 'processing') && !error;
+  return <>
+    <a className="skip" href="#workspace">{t('skip')}</a>
+    <header className="brand-bar">
+      <div className="frame brand-content">
+        <span className="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span className="brand">{t('app')}</span>
+        <span className="local"><span aria-hidden="true"></span>{t('local')}</span>
+      </div>
+    </header>
+    <main className="frame" id="workspace">
+      <div className="intro">
+        <h1 ref={heading} tabIndex={-1}>{t('workbench')}</h1>
+        <p>{t('intro')}</p>
+      </div>
+      <div className="layout">
+        <aside className="sidebar">
+          <section className="surface intake" aria-labelledby="intake-title">
+            <h2 id="intake-title">{t('source')}</h2>
+            <form onSubmit={submit}>
+              <fieldset disabled={busy || processing || dirty}>
+                <label htmlFor="receipt-file">{t('choose')}</label>
+                <input ref={fileInput} id="receipt-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  aria-describedby="formats" onChange={event => setFile(event.target.files?.[0])} />
+                <p id="formats" className="helper">{t('formats')}</p>
+                <label htmlFor="locale">{t('locale')}</label>
+                <select id="locale" value={locale} onChange={event => setLocale(event.target.value as Locale)}>
+                  <option value="en-US">{t('localeUsd')}</option>
+                  <option value="de-DE">{t('localeEur')}</option>
+                </select>
+                <button type="submit" className="primary" disabled={!file}>{t('import')}</button>
+                <button type="button" className="secondary" onClick={() => void importReceipt(true)}>{t('sample')}</button>
+              </fieldset>
+            </form>
+            <p className="privacy">{t('privacy')}</p>
+          </section>
+          {!!history.length && <section className="surface history" aria-labelledby="history-title">
+            <h2 id="history-title">{t('history')}</h2>
+            <ul>{history.map(item => <li key={item.documentId}>
+              <button type="button" disabled={busy || dirty || processing}
+                aria-current={active === item.documentId ? 'true' : undefined}
+                onClick={() => open(item.documentId)}>
+                <strong>{item.merchant ?? t('unlabeled')}</strong><span>{t(`status.${item.status}`)}</span>
+              </button>
+            </li>)}</ul>
+          </section>}
+        </aside>
+        <div className="main-column">
+          <div role="status" className={announcement === t('saved') ? 'notice success' : 'visually-hidden'}>
+            {announcement}
+          </div>
+          {error && <div role="alert" className="notice error">
+            {message('error', error)}
+            {active && !receipt && <button className="secondary" type="button" onClick={() => open(active)}>{t('reload')}</button>}
+          </div>}
+          {processing && <div className="surface state processing" role="status">
+            <span className="scan-mark" aria-hidden="true"></span>
+            <h2>{t('processingTitle')}</h2><p>{t('processingBody')}</p>
+          </div>}
+          {!active && <div className="surface state">
+            <span className="scan-mark" aria-hidden="true"></span>
+            <h2>{t('emptyTitle')}</h2><p>{t('emptyBody')}</p>
+          </div>}
+          {receipt?.status === 'failed' && <section className="surface failed">
+            <h2>{t('failureTitle')}</h2><p role="alert">{message('error', receipt.errorCode)}</p>
+            <button type="button" className="secondary" disabled={busy}
+              onClick={() => void remove(receipt.documentId)}>{t('delete')}</button>
+          </section>}
+          {receipt?.proposal && <div className="review-layout">
+            <Preview key={receipt.documentId} receipt={receipt} selected={selected} select={setSelected} />
+            <Review key={`${receipt.documentId}-${receipt.version}-${refresh}`} receipt={receipt} locked={busy}
+              select={setSelected} chosen={selected} dirtyChanged={setDirty} reload={() => open(active)}
+              saved={item => {
+                setReceipt(item); updateSummary(item); setDirty(false); setSelected(undefined); setAnnouncement(t('saved'));
+                heading.current?.focus();
+              }} remove={() => void remove(receipt.documentId)} />
+          </div>}
+        </div>
+      </div>
+    </main>
+  </>;
+}
+
+document.title = t('app');
+const root = document.getElementById('root');
+if (root) createRoot(root).render(<App />);

@@ -1,0 +1,707 @@
+{
+  "version": 1,
+  "source": "Original programmatic artwork with invented merchant names and prices",
+  "rights": "No third-party receipt content, PII or capture. No training was performed.",
+  "annotations": "OCR text and exact minor units computed independently of recognition",
+  "splitPolicy": "Disjoint templates. Only development may inform settings.",
+  "provenance": "OpenCV Hershey stroke fonts and NumPy seeded geometry. Keep synthetic assets.",
+  "risks": "Generated artifacts underrepresent real thermal fading, print layouts and capture devices.",
+  "fixtures": [
+    {
+      "id": "grocer-01",
+      "template": "grocer",
+      "split": "development",
+      "condition": "clean",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5000,
+      "path": "images/grocer-01.jpg",
+      "sha256": "3546eb4137c3013d949c842f5fcf7590540a3829c60dfb3aa03cd3b4aced1f88",
+      "expectedText": "Birch Market\n06/10/2026\nApples 3.25\nOat Milk 4.75\nTax 0.64\nTotal 8.64",
+      "fields": {
+        "merchant": "Birch Market",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 864,
+        "items": [
+          {
+            "name": "Apples",
+            "amount": 325
+          },
+          {
+            "name": "Oat Milk",
+            "amount": 475
+          }
+        ]
+      }
+    },
+    {
+      "id": "grocer-02",
+      "template": "grocer",
+      "split": "development",
+      "condition": "perspective",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5001,
+      "path": "images/grocer-02.jpg",
+      "sha256": "df0c4299d6accf75704fc55f1756603248b109fb2e0b94f11f5972775002a51a",
+      "expectedText": "Birch Market\n06/11/2026\nApples 4.38\nOat Milk 4.86\nTax 0.73\nTotal 9.97",
+      "fields": {
+        "merchant": "Birch Market",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 997,
+        "items": [
+          {
+            "name": "Apples",
+            "amount": 438
+          },
+          {
+            "name": "Oat Milk",
+            "amount": 486
+          }
+        ]
+      }
+    },
+    {
+      "id": "grocer-03",
+      "template": "grocer",
+      "split": "development",
+      "condition": "shadow",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5002,
+      "path": "images/grocer-03.jpg",
+      "sha256": "66a334e1fd633e6cd2416ff264eb8575bac03ab7a630881be82c868468e82c87",
+      "expectedText": "Birch Market\n06/12/2026\nApples 5.51\nOat Milk 4.97\nDiscount -0.50\nTax 0.82\nTotal 10.80",
+      "fields": {
+        "merchant": "Birch Market",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 50,
+        "total": 1080,
+        "items": [
+          {
+            "name": "Apples",
+            "amount": 551
+          },
+          {
+            "name": "Oat Milk",
+            "amount": 497
+          }
+        ]
+      }
+    },
+    {
+      "id": "grocer-04",
+      "template": "grocer",
+      "split": "development",
+      "condition": "blur",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5003,
+      "path": "images/grocer-04.jpg",
+      "sha256": "b38dfbaa2d65ed45f62eaed45411b94d46c63aa631ceb651299f1d9aece46a1c",
+      "expectedText": "Birch Market\n06/13/2026\nApples 6.64\nOat Milk 5.08\nTax 0.91\nTotal 12.63",
+      "fields": {
+        "merchant": "Birch Market",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1263,
+        "items": [
+          {
+            "name": "Apples",
+            "amount": 664
+          },
+          {
+            "name": "Oat Milk",
+            "amount": 508
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe-01",
+      "template": "cafe",
+      "split": "development",
+      "condition": "small-type",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5100,
+      "path": "images/cafe-01.jpg",
+      "sha256": "0a2d735d70e0bc61bd1aeb2132683039f7ad880e13d67e5899fb8f2ee03a8511",
+      "expectedText": "Copper Cafe\n2026-06-10\nEspresso 3.56\nToast 5.37\nSales Tax 0.64\nAmount Due 9.57",
+      "fields": {
+        "merchant": "Copper Cafe",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 957,
+        "items": [
+          {
+            "name": "Espresso",
+            "amount": 356
+          },
+          {
+            "name": "Toast",
+            "amount": 537
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe-02",
+      "template": "cafe",
+      "split": "development",
+      "condition": "perspective",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5101,
+      "path": "images/cafe-02.jpg",
+      "sha256": "6c3b35fc1d4648825eb57097d29935d6211a065ae2beaa376a051342837cd475",
+      "expectedText": "Copper Cafe\n2026-06-11\nEspresso 4.69\nToast 5.48\nSales Tax 0.73\nAmount Due 10.90",
+      "fields": {
+        "merchant": "Copper Cafe",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 1090,
+        "items": [
+          {
+            "name": "Espresso",
+            "amount": 469
+          },
+          {
+            "name": "Toast",
+            "amount": 548
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe-03",
+      "template": "cafe",
+      "split": "development",
+      "condition": "crumple",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5102,
+      "path": "images/cafe-03.jpg",
+      "sha256": "d5642f98bc07695e44d635f2e364976668fbf823841c4ddc18d8b7d730da2ae8",
+      "expectedText": "Copper Cafe\n2026-06-12\nEspresso 5.82\nToast 5.59\nDiscount -0.63\nSales Tax 0.82\nAmount Due 11.60",
+      "fields": {
+        "merchant": "Copper Cafe",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 63,
+        "total": 1160,
+        "items": [
+          {
+            "name": "Espresso",
+            "amount": 582
+          },
+          {
+            "name": "Toast",
+            "amount": 559
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe-04",
+      "template": "cafe",
+      "split": "development",
+      "condition": "shadow",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5103,
+      "path": "images/cafe-04.jpg",
+      "sha256": "4233fef4482344db32d6449222526999c9f9b56b250d34c711eaf710abfe4007",
+      "expectedText": "Copper Cafe\n2026-06-13\nEspresso 6.95\nToast 5.70\nSales Tax 0.91\nAmount Due 13.56",
+      "fields": {
+        "merchant": "Copper Cafe",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1356,
+        "items": [
+          {
+            "name": "Espresso",
+            "amount": 695
+          },
+          {
+            "name": "Toast",
+            "amount": 570
+          }
+        ]
+      }
+    },
+    {
+      "id": "kiosk-01",
+      "template": "kiosk",
+      "split": "development",
+      "condition": "clean",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5200,
+      "path": "images/kiosk-01.jpg",
+      "sha256": "4d2d359e513ae46a90cbb532126fd4101fc0a5ed87dfc2e0dfe98393fde90a90",
+      "expectedText": "Linden Kiosk\n10.06.2026\nBrot 3,87\nSaft 5,99\nMwSt 0,64\nSumme 10,50",
+      "fields": {
+        "merchant": "Linden Kiosk",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 1050,
+        "items": [
+          {
+            "name": "Brot",
+            "amount": 387
+          },
+          {
+            "name": "Saft",
+            "amount": 599
+          }
+        ]
+      }
+    },
+    {
+      "id": "kiosk-02",
+      "template": "kiosk",
+      "split": "development",
+      "condition": "perspective",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5201,
+      "path": "images/kiosk-02.jpg",
+      "sha256": "5fc85c05762a3cec7c6007f78338c9d73aee3b6b59e034a60bb596a39558fbda",
+      "expectedText": "Linden Kiosk\n11.06.2026\nBrot 5,00\nSaft 6,10\nMwSt 0,73\nSumme 11,83",
+      "fields": {
+        "merchant": "Linden Kiosk",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 1183,
+        "items": [
+          {
+            "name": "Brot",
+            "amount": 500
+          },
+          {
+            "name": "Saft",
+            "amount": 610
+          }
+        ]
+      }
+    },
+    {
+      "id": "kiosk-03",
+      "template": "kiosk",
+      "split": "development",
+      "condition": "blur",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5202,
+      "path": "images/kiosk-03.jpg",
+      "sha256": "3d2250fb10c942a50f4e33906cd48578daeb998cd25c3a18aa0460a2e0f325a8",
+      "expectedText": "Linden Kiosk\n12.06.2026\nBrot 6,13\nSaft 6,21\nRabatt -0,76\nMwSt 0,82\nSumme 12,40",
+      "fields": {
+        "merchant": "Linden Kiosk",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 76,
+        "total": 1240,
+        "items": [
+          {
+            "name": "Brot",
+            "amount": 613
+          },
+          {
+            "name": "Saft",
+            "amount": 621
+          }
+        ]
+      }
+    },
+    {
+      "id": "kiosk-04",
+      "template": "kiosk",
+      "split": "development",
+      "condition": "crumple",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5203,
+      "path": "images/kiosk-04.jpg",
+      "sha256": "f0b1c0622ca3a51dacc29402bba537684c2e053b5c3c2b967e0f3cddaaf9a964",
+      "expectedText": "Linden Kiosk\n13.06.2026\nBrot 7,26\nSaft 6,32\nMwSt 0,91\nSumme 14,49",
+      "fields": {
+        "merchant": "Linden Kiosk",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1449,
+        "items": [
+          {
+            "name": "Brot",
+            "amount": 726
+          },
+          {
+            "name": "Saft",
+            "amount": 632
+          }
+        ]
+      }
+    },
+    {
+      "id": "hardware-01",
+      "template": "hardware",
+      "split": "evaluation",
+      "condition": "clean",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5300,
+      "path": "images/hardware-01.jpg",
+      "sha256": "6d43a7c64699272306a161359c0efa4d5a1b053ee344fd7b85077e58f7c09b77",
+      "expectedText": "Harbor Tools\n06/10/2026\nBolts 4.18\nGloves 6.61\nSales Tax 0.64\nAmount Due 11.43",
+      "fields": {
+        "merchant": "Harbor Tools",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 1143,
+        "items": [
+          {
+            "name": "Bolts",
+            "amount": 418
+          },
+          {
+            "name": "Gloves",
+            "amount": 661
+          }
+        ]
+      }
+    },
+    {
+      "id": "hardware-02",
+      "template": "hardware",
+      "split": "evaluation",
+      "condition": "perspective",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5301,
+      "path": "images/hardware-02.jpg",
+      "sha256": "6bcec6a869b6dfcad8536eeef277cc2eb74a6bcb473e658b3b9ba4ef3e50797f",
+      "expectedText": "Harbor Tools\n06/11/2026\nBolts 5.31\nGloves 6.72\nSales Tax 0.73\nAmount Due 12.76",
+      "fields": {
+        "merchant": "Harbor Tools",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 1276,
+        "items": [
+          {
+            "name": "Bolts",
+            "amount": 531
+          },
+          {
+            "name": "Gloves",
+            "amount": 672
+          }
+        ]
+      }
+    },
+    {
+      "id": "hardware-03",
+      "template": "hardware",
+      "split": "evaluation",
+      "condition": "shadow",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5302,
+      "path": "images/hardware-03.jpg",
+      "sha256": "658cac50e724c088dd6a226646b84c781c97fc8ade00d8a78b932f28bad7a24a",
+      "expectedText": "Harbor Tools\n06/12/2026\nBolts 6.44\nGloves 6.83\nDiscount -0.89\nSales Tax 0.82\nAmount Due 13.20",
+      "fields": {
+        "merchant": "Harbor Tools",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 89,
+        "total": 1320,
+        "items": [
+          {
+            "name": "Bolts",
+            "amount": 644
+          },
+          {
+            "name": "Gloves",
+            "amount": 683
+          }
+        ]
+      }
+    },
+    {
+      "id": "hardware-04",
+      "template": "hardware",
+      "split": "evaluation",
+      "condition": "blur",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5303,
+      "path": "images/hardware-04.jpg",
+      "sha256": "1ffd3d43106e4022ed6648a72c08d1b81bb9cfbe82757fe3e05f97d8dc8f9426",
+      "expectedText": "Harbor Tools\n06/13/2026\nBolts 7.57\nGloves 6.94\nSales Tax 0.91\nAmount Due 15.42",
+      "fields": {
+        "merchant": "Harbor Tools",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1542,
+        "items": [
+          {
+            "name": "Bolts",
+            "amount": 757
+          },
+          {
+            "name": "Gloves",
+            "amount": 694
+          }
+        ]
+      }
+    },
+    {
+      "id": "bookshop-01",
+      "template": "bookshop",
+      "split": "evaluation",
+      "condition": "small-type",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5400,
+      "path": "images/bookshop-01.jpg",
+      "sha256": "f7c9c87d096c1a8455299fea3dd4a29b161d677cf4907cd09f367e397b16625b",
+      "expectedText": "Page Corner\n2026-06-10\nNotebook 4.49\nPencil 7.23\nTax 0.64\nTotal 12.36",
+      "fields": {
+        "merchant": "Page Corner",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 1236,
+        "items": [
+          {
+            "name": "Notebook",
+            "amount": 449
+          },
+          {
+            "name": "Pencil",
+            "amount": 723
+          }
+        ]
+      }
+    },
+    {
+      "id": "bookshop-02",
+      "template": "bookshop",
+      "split": "evaluation",
+      "condition": "perspective",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5401,
+      "path": "images/bookshop-02.jpg",
+      "sha256": "569da5ee630de9cb5418b4728c72b8037cefa22ac5dc533d73ebaa03a34c9e2c",
+      "expectedText": "Page Corner\n2026-06-11\nNotebook 5.62\nPencil 7.34\nTax 0.73\nTotal 13.69",
+      "fields": {
+        "merchant": "Page Corner",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 1369,
+        "items": [
+          {
+            "name": "Notebook",
+            "amount": 562
+          },
+          {
+            "name": "Pencil",
+            "amount": 734
+          }
+        ]
+      }
+    },
+    {
+      "id": "bookshop-03",
+      "template": "bookshop",
+      "split": "evaluation",
+      "condition": "crumple",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5402,
+      "path": "images/bookshop-03.jpg",
+      "sha256": "5eefe8ff52f6b3624ea57df339975323d3415c89f17036cb73a5229bea4304ab",
+      "expectedText": "Page Corner\n2026-06-12\nNotebook 6.75\nPencil 7.45\nDiscount -1.02\nTax 0.82\nTotal 14.00",
+      "fields": {
+        "merchant": "Page Corner",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 102,
+        "total": 1400,
+        "items": [
+          {
+            "name": "Notebook",
+            "amount": 675
+          },
+          {
+            "name": "Pencil",
+            "amount": 745
+          }
+        ]
+      }
+    },
+    {
+      "id": "bookshop-04",
+      "template": "bookshop",
+      "split": "evaluation",
+      "condition": "shadow",
+      "locale": "en-US",
+      "currency": "USD",
+      "seed": 5403,
+      "path": "images/bookshop-04.jpg",
+      "sha256": "d8c940c274800817ba6b0aa5cf7c4ce3ce84d5c357dec0230e58b5877322905b",
+      "expectedText": "Page Corner\n2026-06-13\nNotebook 7.88\nPencil 7.56\nTax 0.91\nTotal 16.35",
+      "fields": {
+        "merchant": "Page Corner",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1635,
+        "items": [
+          {
+            "name": "Notebook",
+            "amount": 788
+          },
+          {
+            "name": "Pencil",
+            "amount": 756
+          }
+        ]
+      }
+    },
+    {
+      "id": "bakery-01",
+      "template": "bakery",
+      "split": "evaluation",
+      "condition": "clean",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5500,
+      "path": "images/bakery-01.jpg",
+      "sha256": "7c7823be3fc6ffce4f5c55ad64854d92032ae1728649e9cddeadd5a92f1a4078",
+      "expectedText": "Morgen Backerei\n10.06.2026\nKuchen 4,80\nKaffee 7,85\nMwSt 0,64\nSumme 13,29",
+      "fields": {
+        "merchant": "Morgen Backerei",
+        "date": "2026-06-10",
+        "tax": 64,
+        "discount": null,
+        "total": 1329,
+        "items": [
+          {
+            "name": "Kuchen",
+            "amount": 480
+          },
+          {
+            "name": "Kaffee",
+            "amount": 785
+          }
+        ]
+      }
+    },
+    {
+      "id": "bakery-02",
+      "template": "bakery",
+      "split": "evaluation",
+      "condition": "perspective",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5501,
+      "path": "images/bakery-02.jpg",
+      "sha256": "f50073e32fee50cc20791473f603055fc456392f18f41e86bb6ed1a16deb1ed6",
+      "expectedText": "Morgen Backerei\n11.06.2026\nKuchen 5,93\nKaffee 7,96\nMwSt 0,73\nSumme 14,62",
+      "fields": {
+        "merchant": "Morgen Backerei",
+        "date": "2026-06-11",
+        "tax": 73,
+        "discount": null,
+        "total": 1462,
+        "items": [
+          {
+            "name": "Kuchen",
+            "amount": 593
+          },
+          {
+            "name": "Kaffee",
+            "amount": 796
+          }
+        ]
+      }
+    },
+    {
+      "id": "bakery-03",
+      "template": "bakery",
+      "split": "evaluation",
+      "condition": "blur",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5502,
+      "path": "images/bakery-03.jpg",
+      "sha256": "d49fe3e6a67476580a06bfc7744ab70887236241ad75af69af5c91a61f355d41",
+      "expectedText": "Morgen Backerei\n12.06.2026\nKuchen 7,06\nKaffee 8,07\nRabatt -1,15\nMwSt 0,82\nSumme 14,80",
+      "fields": {
+        "merchant": "Morgen Backerei",
+        "date": "2026-06-12",
+        "tax": 82,
+        "discount": 115,
+        "total": 1480,
+        "items": [
+          {
+            "name": "Kuchen",
+            "amount": 706
+          },
+          {
+            "name": "Kaffee",
+            "amount": 807
+          }
+        ]
+      }
+    },
+    {
+      "id": "bakery-04",
+      "template": "bakery",
+      "split": "evaluation",
+      "condition": "crumple",
+      "locale": "de-DE",
+      "currency": "EUR",
+      "seed": 5503,
+      "path": "images/bakery-04.jpg",
+      "sha256": "314b4b9dcbb9124ab2885da6b7b9369a1d7238284d109fa60dab65620c03bf8c",
+      "expectedText": "Morgen Backerei\n13.06.2026\nKuchen 8,19\nKaffee 8,18\nMwSt 0,91\nSumme 17,28",
+      "fields": {
+        "merchant": "Morgen Backerei",
+        "date": "2026-06-13",
+        "tax": 91,
+        "discount": null,
+        "total": 1728,
+        "items": [
+          {
+            "name": "Kuchen",
+            "amount": 819
+          },
+          {
+            "name": "Kaffee",
+            "amount": 818
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "receipt-ocr",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test:e2e": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tesseract.js": "7.0.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.11.1",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "playwright": "1.65.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.0"
+  }
+}
