@@ -42,7 +42,7 @@ npm run test:e2e
 .\.venv\Scripts\python.exe -m evaluation.compare
 ```
 
-The browser suite launches an isolated profile and uses locally installed Microsoft Edge. The comparison runs raw and corrected OCR on the same 24 [synthetic receipts](evaluation/manifest.json) across six templates. To rebuild the fixtures using the locked environment, run `.\.venv\Scripts\python.exe -m evaluation.generate`. The [architecture and case study](docs/architecture.md) describes the measures, limitations, failure checks and owner teach-backs.
+The browser suite launches an isolated profile and uses locally installed Microsoft Edge. The comparison runs raw and corrected OCR on the same 24 [synthetic receipts](evaluation/manifest.json) across six templates. To rebuild the fixtures using the locked environment, run `.\.venv\Scripts\python.exe -m evaluation.generate`. The [architecture and case study](docs/architecture.md) describes the measures, limitations, failure checks and self-check questions.
 
 ## Boundaries and licenses
 
