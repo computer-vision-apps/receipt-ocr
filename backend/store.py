@@ -99,7 +99,7 @@ class Store:
                        (document_id, hashlib.sha256(raw).hexdigest(), locale, now, now + RETENTION_SECONDS))
         return document_id
 
-    def finish(self, document_id, pages, tokens, fields, latency, geometry_version):
+    def finish(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None):
         with self.connect() as db:
             updated = db.execute("UPDATE documents SET status='needs_review' "
                                  "WHERE id=? AND owner='local' AND status='processing' AND expires_at > ?",
@@ -107,7 +107,8 @@ class Store:
             if updated.rowcount != 1:
                 return False
             db.execute("INSERT INTO ocr_runs VALUES (?, ?, ?, ?, ?, ?)",
-                       (document_id, OCR_VERSION, geometry_version, latency, json_text(pages), json_text(tokens)))
+                       (document_id, engine_version or OCR_VERSION, geometry_version, latency,
+                        json_text(pages), json_text(tokens)))
             db.execute("INSERT INTO extracted_fields VALUES (?, ?)", (document_id, json_text(fields)))
         return True
 

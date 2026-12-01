@@ -119,7 +119,7 @@ async def compare(args):
             name: hashlib.sha256((ROOT.parent / name).read_bytes()).hexdigest()
             for name in (
                 "backend/geometry.py", "backend/media.py", "backend/domain.py",
-                "backend/ocr.mjs", "backend/pipeline.py", "package-lock.json",
+                "backend/ocr/doctr_engine.py", "backend/pipeline.py", "package-lock.json",
                 "backend/requirements.lock.txt", "evaluation/compare.py",
             )
         },

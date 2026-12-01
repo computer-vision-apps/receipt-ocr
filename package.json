@@ -9,10 +9,8 @@
     "test:e2e": "node tests/browser.mjs"
   },
   "dependencies": {
-    "@tesseract.js-data/eng": "1.0.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "tesseract.js": "7.0.0"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.11.1",

@@ -1,0 +1,394 @@
+"""Benchmark OCR engines on real CORD v2 receipts: CER, WER, field accuracy, latency, and peak RAM."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+from statistics import median, quantiles
+from time import perf_counter
+from typing import Any
+
+import cv2
+import numpy as np
+
+from backend.domain import proposal, token_lines
+from backend.geometry import preprocess
+from backend.ocr.base import OcrEngineError
+from backend.ocr.doctr_engine import DoctrOcrEngine
+from evaluation.paddle_adapter import PaddleOcrWorkerEngine
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_MANIFEST = ROOT / ".local" / "datasets" / "cord-v2" / "manifest.json"
+
+
+def edit_distance(reference: Any, prediction: Any) -> int:
+    row = list(range(len(prediction) + 1))
+    for left_index, left in enumerate(reference, 1):
+        next_row = [left_index]
+        for right_index, right in enumerate(prediction, 1):
+            next_row.append(
+                min(
+                    next_row[-1] + 1,
+                    row[right_index] + 1,
+                    row[right_index - 1] + (left != right),
+                )
+            )
+        row = next_row
+    return row[-1]
+
+
+def invert_point(point: tuple[float, float], matrix: np.ndarray) -> tuple[float, float]:
+    """Map an OCR-grid pixel coordinate back to original preview coordinates using inv(originalToOcr)."""
+    inv = np.linalg.inv(matrix)
+    vec = inv @ np.array([point[0], point[1], 1.0], dtype=np.float64)
+    if abs(vec[2]) < 1e-8:
+        return point
+    return float(vec[0] / vec[2]), float(vec[1] / vec[2])
+
+
+def filter_tokens_to_valid_regions(
+    tokens: list[dict[str, Any]],
+    valid_boxes: list[list[int]],
+    original_to_ocr: np.ndarray,
+    pad: int = 12,
+) -> list[dict[str, Any]]:
+    """Keep OCR tokens whose center maps into annotated CORD valid_line regions."""
+    if not valid_boxes:
+        return tokens
+    is_identity = bool(np.allclose(original_to_ocr, np.eye(3)))
+    inv_matrix = np.eye(3) if is_identity else np.linalg.inv(original_to_ocr)
+    kept: list[dict[str, Any]] = []
+    for token in tokens:
+        x, y, w, h = token["box"]
+        cx, cy = x + w / 2.0, y + h / 2.0
+        if not is_identity:
+            vec = inv_matrix @ np.array([cx, cy, 1.0], dtype=np.float64)
+            if abs(vec[2]) >= 1e-8:
+                cx, cy = float(vec[0] / vec[2]), float(vec[1] / vec[2])
+        if any(
+            (bx - pad) <= cx <= (bx + bw + pad) and (by - pad) <= cy <= (by + bh + pad)
+            for bx, by, bw, bh in valid_boxes
+        ):
+            kept.append(token)
+    return kept
+
+
+def item_f1(truth_items: list[dict[str, Any]], pred_items: list[dict[str, Any]]) -> tuple[float, float, float]:
+    """Compute bag-of-items F1 matching normalized item name and exact amount."""
+    if not truth_items and not pred_items:
+        return 1.0, 1.0, 1.0
+    if not truth_items or not pred_items:
+        return 0.0, 0.0, 0.0
+
+    def norm_name(s: str) -> str:
+        # CORD separates menu.cnt from menu.nm, while OCR lines include leading counts like "1 " or "2x ".
+        cleaned = re.sub(r"^\d+\s*[xX]?\s+", "", " ".join(s.casefold().split()))
+        return cleaned or " ".join(s.casefold().split())
+
+    remaining = list(truth_items)
+    tp = 0
+    for pred in pred_items:
+        p_name = norm_name(pred["name"])
+        p_amt = pred["amount"]
+        match_idx = None
+        for idx, gt in enumerate(remaining):
+            if gt["amount"] == p_amt and (
+                norm_name(gt["name"]) == p_name
+                or edit_distance(norm_name(gt["name"]), p_name) <= max(2, len(norm_name(gt["name"])) // 4)
+            ):
+                match_idx = idx
+                break
+        if match_idx is not None:
+            tp += 1
+            remaining.pop(match_idx)
+    prec = tp / len(pred_items)
+    rec = tp / len(truth_items)
+    f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+    return prec, rec, f1
+
+
+def measure_cold_and_ram(engine_name: str, sample_path: Path) -> dict[str, float]:
+    """Measure cold startup + single-image inference latency and peak RSS in a fresh subprocess."""
+    if engine_name == "paddleocr":
+        from evaluation.paddle_adapter import DEFAULT_PADDLE_PYTHON
+
+        code = f"""
+import json, psutil, os
+from time import perf_counter
+import cv2
+from evaluation.paddle_adapter import PaddleOcrEngine
+
+p = psutil.Process(os.getpid())
+img = cv2.imread({str(sample_path)!r})
+t0 = perf_counter()
+eng = PaddleOcrEngine()
+eng.warmup()
+t_warm = perf_counter()
+eng.recognize_page(img, page_index=0)
+t_cold = perf_counter()
+eng.recognize_page(img, page_index=0)
+t_second = perf_counter()
+mem = p.memory_info()
+peak_mib = getattr(mem, "peak_wset", mem.rss) / (1024 * 1024)
+rss_mib = mem.rss / (1024 * 1024)
+print(json.dumps({{
+    "warmupMs": round((t_warm - t0) * 1000, 1),
+    "coldTotalMs": round((t_cold - t0) * 1000, 1),
+    "warmSingleMs": round((t_second - t_cold) * 1000, 1),
+    "rssMiB": round(rss_mib, 1),
+    "peakMiB": round(peak_mib, 1),
+}}))
+"""
+        env = dict(os.environ, PYTHONPATH=str(ROOT), PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
+        proc = subprocess.run(
+            [str(DEFAULT_PADDLE_PYTHON), "-c", code],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(ROOT),
+            check=True,
+        )
+        return dict(json.loads(proc.stdout.strip().splitlines()[-1]))
+
+    if engine_name == "tesseract":
+        try:
+            import pytesseract  # type: ignore[import-untyped]
+
+            t0 = perf_counter()
+            img = cv2.imread(str(sample_path))
+            pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+            t1 = perf_counter()
+            ms = round((t1 - t0) * 1000, 1)
+            return {"warmupMs": 0.0, "coldTotalMs": ms, "warmSingleMs": ms, "rssMiB": 0.0, "peakMiB": 0.0}
+        except Exception as exc:  # noqa: BLE001
+            raise OcrEngineError("tesseract_unavailable_after_removal") from exc
+
+    code = f"""
+import json, psutil, os
+from time import perf_counter
+import cv2
+from backend.ocr.doctr_engine import DoctrOcrEngine
+
+p = psutil.Process(os.getpid())
+img = cv2.imread({str(sample_path)!r})
+t0 = perf_counter()
+if {engine_name!r} == "doctr":
+    eng = DoctrOcrEngine()
+else:
+    eng = DoctrOcrEngine(det_arch="fast_tiny", reco_arch="crnn_mobilenet_v3_small")
+eng.warmup()
+t_warm = perf_counter()
+eng.recognize_page(img, page_index=0)
+t_cold = perf_counter()
+eng.recognize_page(img, page_index=0)
+t_second = perf_counter()
+mem = p.memory_info()
+peak_mib = getattr(mem, "peak_wset", mem.rss) / (1024 * 1024)
+rss_mib = mem.rss / (1024 * 1024)
+print(json.dumps({{
+    "warmupMs": round((t_warm - t0) * 1000, 1),
+    "coldTotalMs": round((t_cold - t0) * 1000, 1),
+    "warmSingleMs": round((t_second - t_cold) * 1000, 1),
+    "rssMiB": round(rss_mib, 1),
+    "peakMiB": round(peak_mib, 1),
+}}))
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        check=True,
+    )
+    return dict(json.loads(proc.stdout.strip().splitlines()[-1]))
+
+
+def make_engine(engine_name: str) -> Any:
+    if engine_name == "doctr":
+        return DoctrOcrEngine()
+    if engine_name == "doctr-fast":
+        return DoctrOcrEngine(det_arch="fast_tiny", reco_arch="crnn_mobilenet_v3_small")
+    if engine_name == "paddleocr":
+        return PaddleOcrWorkerEngine()
+    raise ValueError(f"Unknown or removed engine: {engine_name}")
+
+
+def evaluate_engine(
+    engine_name: str,
+    fixtures: list[dict[str, Any]],
+    dataset_root: Path,
+    *,
+    corrected: bool,
+    limit: int | None = None,
+    cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    engine = make_engine(engine_name)
+    engine.warmup()
+    rows = []
+    cached_records = []
+    subset = fixtures[:limit] if limit else fixtures
+    mode_name = "corrected" if corrected else "raw"
+    for fixture in subset:
+        img_path = dataset_root / fixture["path"]
+        image = cv2.imread(str(img_path))
+        if image is None:
+            raise RuntimeError(f"Could not read {img_path}")
+        max_side = max(image.shape[:2])
+        scale = 1.0
+        if max_side > 1500:
+            scale = 1500.0 / max_side
+            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+        t0 = perf_counter()
+        if corrected:
+            ocr_img, matrix, _ = preprocess(image)
+        else:
+            ocr_img, matrix = image, np.eye(3)
+        # Scale validLineBoxes to preview coordinates if resized.
+        valid_boxes = [
+            [round(b[0] * scale), round(b[1] * scale), max(1, round(b[2] * scale)), max(1, round(b[3] * scale))]
+            for b in fixture.get("validLineBoxes", [])
+        ]
+        try:
+            tokens = engine.recognize_page(ocr_img, page_index=0)
+            failure = None
+        except Exception as exc:  # noqa: BLE001
+            tokens = []
+            failure = str(exc)
+        latency_ms = round((perf_counter() - t0) * 1000, 1)
+
+        scoped = filter_tokens_to_valid_regions(tokens, valid_boxes, matrix)
+        expect = " ".join(fixture["expectedText"].split())
+        recognized = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(scoped))
+        recognized = " ".join(recognized.split())
+        prop = proposal(tokens, fixture["locale"])
+        pred = prop["values"]
+        truth = fixture["fields"]
+
+        prec, rec, f1 = item_f1(truth["items"], pred["items"])
+        row = {
+            "id": fixture["id"],
+            "charEdits": edit_distance(expect, recognized),
+            "chars": len(expect),
+            "wordEdits": edit_distance(expect.split(), recognized.split()),
+            "words": len(expect.split()),
+            "totalExact": truth["total"] == pred["total"] if truth["total"] is not None else None,
+            "taxExact": truth["tax"] == pred["tax"] if truth["tax"] is not None else None,
+            "discountExact": truth["discount"] == pred["discount"] if truth["discount"] is not None else None,
+            "itemPrecision": prec,
+            "itemRecall": rec,
+            "itemF1": f1,
+            "discrepancy": bool(prop["differenceMinor"]),
+            "latencyMs": latency_ms,
+            "failure": failure,
+        }
+        rows.append(row)
+        if cache_dir is not None:
+            cached_records.append(
+                {
+                    "id": fixture["id"],
+                    "latencyMs": latency_ms,
+                    "failure": failure,
+                    "charEdits": row["charEdits"],
+                    "chars": row["chars"],
+                    "wordEdits": row["wordEdits"],
+                    "words": row["words"],
+                    "tokens": tokens,
+                }
+            )
+
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_file = cache_dir / f"{engine_name}_{mode_name}.json"
+        cache_file.write_text(json.dumps(cached_records, ensure_ascii=False), encoding="utf-8")
+
+    timings = [r["latencyMs"] for r in rows]
+    total_hits = [r["totalExact"] for r in rows if r["totalExact"] is not None]
+    tax_hits = [r["taxExact"] for r in rows if r["taxExact"] is not None]
+    disc_hits = [r["discountExact"] for r in rows if r["discountExact"] is not None]
+    if hasattr(engine, "close"):
+        engine.close()
+    cold_stats = measure_cold_and_ram(engine_name, dataset_root / subset[0]["path"])
+
+    return {
+        "engine": engine.name,
+        "version": engine.version,
+        "mode": "corrected" if corrected else "raw",
+        "receipts": len(rows),
+        "failures": sum(1 for r in rows if r["failure"]),
+        "cer": round(sum(r["charEdits"] for r in rows) / max(1, sum(r["chars"] for r in rows)), 4),
+        "wer": round(sum(r["wordEdits"] for r in rows) / max(1, sum(r["words"] for r in rows)), 4),
+        "totalAccuracy": round(sum(1 for x in total_hits if x) / max(1, len(total_hits)), 4),
+        "taxExact": round(sum(1 for x in tax_hits if x) / max(1, len(tax_hits)), 4),
+        "discountExact": round(sum(1 for x in disc_hits if x) / max(1, len(disc_hits)), 4) if disc_hits else None,
+        "itemF1": round(sum(r["itemF1"] for r in rows) / len(rows), 4),
+        "warmP50Ms": round(median(timings), 1),
+        "warmP95Ms": round(quantiles(timings, n=20, method="inclusive")[18], 1) if len(timings) > 1 else timings[0],
+        **cold_stats,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--split", choices=("validation", "test"), default="test")
+    parser.add_argument("--engines", nargs="+", default=["tesseract", "doctr"])
+    parser.add_argument("--modes", nargs="+", choices=("raw", "corrected"), default=["raw", "corrected"])
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--merge", action="store_true")
+    parser.add_argument("--output", type=Path, default=ROOT / "evaluation" / "ocr_comparison.json")
+    args = parser.parse_args()
+
+    manifest_bytes = args.manifest.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    fixtures = [f for f in manifest["fixtures"] if f["split"] == args.split]
+    if args.split == "validation":
+        fixtures = [f for f in fixtures if not f.get("excludedFromTuning")]
+
+    results = []
+    if args.merge and args.output.is_file():
+        existing = json.loads(args.output.read_text(encoding="utf-8"))
+        results = list(existing.get("results", []))
+
+    for engine_name in args.engines:
+        for mode in args.modes:
+            count = len(fixtures[: args.limit])
+            print(f"Benchmarking {engine_name} ({mode}) on {count} {args.split} receipts...", flush=True)
+            res = evaluate_engine(
+                engine_name,
+                fixtures,
+                args.manifest.parent,
+                corrected=(mode == "corrected"),
+                limit=args.limit,
+                cache_dir=args.cache_dir,
+            )
+            results = [r for r in results if not (r["version"] == res["version"] and r["mode"] == res["mode"])]
+            results.append(res)
+            print(json.dumps(res), flush=True)
+
+    payload = {
+        "dataset": manifest.get("dataset"),
+        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "split": args.split,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "normalization": (
+            "Whitespace collapsed, case-sensitive; OCR tokens scoped to annotated valid_line word regions "
+            "(+12 px padding) because CORD v2 omits store_info and payment_info annotations."
+        ),
+        "results": results,
+    }
+    args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {args.output}")
+
+
+if __name__ == "__main__":
+    main()

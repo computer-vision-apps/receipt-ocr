@@ -53,7 +53,15 @@ class Receipts:
                 meta.append({"originalSize": page["original"]["size"], "ocrSize": page["corrected"]["size"],
                              "originalToOcr": page["originalToOcr"], "geometry": page["geometry"]})
                 images.append({key: base64.b64decode(page[key]["data"]) for key in ("original", "corrected")})
-            if self.store.finish(document_id, meta, tokens, fields, result["latencyMs"], GEOMETRY_VERSION):
+            if self.store.finish(
+                document_id,
+                meta,
+                tokens,
+                fields,
+                result["latencyMs"],
+                GEOMETRY_VERSION,
+                engine_version=result.get("ocrEngine"),
+            ):
                 self.sweep_previews()
                 if len(self.previews) == PREVIEW_SLOTS:
                     self.previews.popitem(last=False)
