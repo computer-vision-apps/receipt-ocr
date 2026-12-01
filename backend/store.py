@@ -1,11 +1,11 @@
 """Single-profile SQLite persistence with transactional review versioning."""
 
-from contextlib import closing, contextmanager
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 from time import time
 from uuid import uuid4
 
@@ -27,7 +27,7 @@ def json_text(value):
 
 
 def iso_time(timestamp):
-    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
+    return datetime.fromtimestamp(timestamp, tz=UTC).isoformat()
 
 
 class Store:
@@ -126,9 +126,14 @@ class Store:
                               pages=json.loads(row["pages"]), run={"engine": row["engine_version"],
                               "preprocessing": row["preprocessing_version"], "latencyMs": row["latency_ms"]})
             if row["values_json"]:
-                result.update(review={"values": json.loads(row["values_json"]), "differenceMinor": row["difference_minor"],
-                                      "acceptedDiscrepancy": bool(row["accepted_discrepancy"]),
-                                      "reviewedAt": iso_time(row["reviewed_at"])})
+                result.update(
+                    review={
+                        "values": json.loads(row["values_json"]),
+                        "differenceMinor": row["difference_minor"],
+                        "acceptedDiscrepancy": bool(row["accepted_discrepancy"]),
+                        "reviewedAt": iso_time(row["reviewed_at"]),
+                    }
+                )
             return result
 
     def review(self, document_id, version, values, difference, accepted):
@@ -144,8 +149,17 @@ class Store:
                 raise StoreError("version_conflict")
             if version == MAX_VERSIONS:
                 raise StoreError("version_limit")
-            db.execute("INSERT INTO user_corrections VALUES (?, ?, 'local', ?, ?, ?, ?)",
-                       (document_id, version + 1, int(time()), json_text(values), difference, bool(difference and accepted)))
+            db.execute(
+                "INSERT INTO user_corrections VALUES (?, ?, 'local', ?, ?, ?, ?)",
+                (
+                    document_id,
+                    version + 1,
+                    int(time()),
+                    json_text(values),
+                    difference,
+                    bool(difference and accepted),
+                ),
+            )
             db.execute("UPDATE documents SET version=?, status='confirmed' WHERE id=?", (version + 1, document_id))
 
     def delete(self, document_id):

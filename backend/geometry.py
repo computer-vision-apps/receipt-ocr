@@ -40,9 +40,12 @@ def rectify(gray):
         return gray, np.eye(3), False
     # A white margin avoids deleting glyphs at the page edge during OCR.
     margin = 12
-    target = np.float32([[margin, margin], [width + margin, margin],
-                         [width + margin, height + margin], [margin, height + margin]])
-    transform = cv2.getPerspectiveTransform(quad, target)
+    target = np.array(
+        [[margin, margin], [width + margin, margin],
+         [width + margin, height + margin], [margin, height + margin]],
+        dtype=np.float32,
+    )
+    transform = cv2.getPerspectiveTransform(quad.astype(np.float32), target)
     warped = cv2.warpPerspective(gray, transform, (width + 2 * margin, height + 2 * margin),
                                  borderValue=255)
     return warped, transform, True

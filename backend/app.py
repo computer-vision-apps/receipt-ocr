@@ -1,11 +1,11 @@
 """Local FastAPI application and the bounded receipt HTTP contract."""
 
 import asyncio
+import os
+import re
 from contextlib import asynccontextmanager, suppress
 from datetime import date as ReceiptDate
-import os
 from pathlib import Path
-import re
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.application import Receipts, export_csv, export_data
 from backend.domain import LOCALES, MAX_ITEMS, normalize_review
-from backend.pipeline import Pipeline, ROOT
+from backend.pipeline import ROOT, Pipeline
 from backend.store import Store, StoreError
 
 MAX_UPLOAD = 8 * 1024 * 1024
@@ -100,10 +100,13 @@ def create_app(profile: Path, pipeline=None):
         writes = request.method not in {"GET", "HEAD"} and request.url.path.startswith("/api/")
         denied = denied or (writes and request.headers.get("x-receipt-client") != "1")
         response = JSONResponse({"detail": "local_only"}, 403) if denied else await call_next(request)
+        csp = (
+            "default-src 'none'; script-src 'self'; style-src 'self'; "
+            "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        )
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-                                 "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                                 "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"})
+                                 "Content-Security-Policy": csp})
         return response
 
     @app.exception_handler(RequestValidationError)

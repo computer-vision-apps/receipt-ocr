@@ -2,18 +2,19 @@
 
 import asyncio
 import base64
+import contextlib
 import csv
-from dataclasses import dataclass
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
-import sysconfig
+from dataclasses import dataclass
+from io import StringIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_TOKENS = 1800
@@ -45,16 +46,21 @@ async def send(writer, data):
 
 
 async def run_worker(command, data, *, cwd, timeout, limit, stage):
-    runtime_site = os.environ.get("RECEIPT_TEST_RUNTIME_SITE", sysconfig.get_path("purelib"))
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(ROOT), runtime_site)),
+    python_path = os.pathsep.join(part for part in (str(ROOT), os.environ.get("PYTHONPATH", "")) if part)
+    env = dict(os.environ, PYTHONPATH=python_path,
                OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
     env.pop("NODE_OPTIONS", None)
-    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         proc = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, env=env, cwd=cwd, **options
+            *command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=env,
+            cwd=cwd,
+            creationflags=creationflags,
         )
     except OSError:
         raise PipelineError(f"{stage}_unavailable") from None
@@ -71,10 +77,8 @@ async def run_worker(command, data, *, cwd, timeout, limit, stage):
         raise PipelineError(f"{stage}_timeout") from None
     finally:
         if proc.returncode is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            except ProcessLookupError:
-                pass
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -85,7 +89,7 @@ async def run_worker(command, data, *, cwd, timeout, limit, stage):
 
 
 def parse_tsv(raw, page_index, size):
-    tokens = []
+    tokens: list[dict[str, Any]] = []
     # Tesseract.js returns positional TSV rows without the command-line header.
     columns = ("level", "page_num", "block_num", "par_num", "line_num", "word_num",
                "left", "top", "width", "height", "conf", "text")
@@ -120,7 +124,7 @@ class Pipeline:
         self.scratch.mkdir(parents=True, exist_ok=True)
         started = perf_counter()
         with TemporaryDirectory(prefix="receipt-", dir=self.scratch) as cwd:
-            command = [sys._base_executable, "-m", "backend.media"]
+            command = [sys.executable, "-m", "backend.media"]
             if not corrected:
                 command.append("--raw")
             media = await run_worker(command, raw, cwd=cwd, timeout=self.media_timeout,

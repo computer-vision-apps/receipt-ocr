@@ -2,10 +2,10 @@
 
 import asyncio
 import base64
-from collections import OrderedDict
 import csv
-from io import StringIO
 import logging
+from collections import OrderedDict
+from io import StringIO
 from time import monotonic
 
 from backend.domain import mask, proposal, redact_tokens

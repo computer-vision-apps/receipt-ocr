@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import net from 'node:net';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium } from 'playwright';
@@ -18,15 +18,13 @@ const { port } = listener.address();
 await new Promise(resolveClose => listener.close(resolveClose));
 const url = `http://127.0.0.1:${port}`;
 const profile = await mkdtemp(join(folder, 'run-'));
-const python = resolve('.venv/Scripts/python.exe');
-const [base, packages] = JSON.parse(execFileSync(python, ['-c',
-  'import json, sys, sysconfig; print(json.dumps([sys._base_executable, sysconfig.get_path("purelib")]))',
-], { encoding: 'utf8' }));
-const parent = spawn(base, [
+const defaultPython = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const python = process.env.RECEIPT_PYTHON || defaultPython;
+const parent = spawn(python, [
   '-m', 'uvicorn', 'tests.browser_server:app', '--host', '127.0.0.1',
   '--port', String(port), '--no-access-log', '--no-proxy-headers',
 ], { stdio: 'inherit', windowsHide: true,
-  env: { ...process.env, RECEIPT_BROWSER_PROFILE: profile, RECEIPT_TEST_RUNTIME_SITE: packages, PYTHONPATH: [resolve('.'), packages].join(delimiter) },
+  env: { ...process.env, RECEIPT_BROWSER_PROFILE: profile, PYTHONPATH: resolve('.') },
 });
 const exited = once(parent, 'exit');
 const documents = '/api/v1/documents';
@@ -52,7 +50,8 @@ async function axe(page) {
 
 try {
   await ready();
-  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const channel = process.env.RECEIPT_BROWSER_CHANNEL ?? (process.platform === 'win32' && !process.env.CI ? 'msedge' : undefined);
+  browser = await chromium.launch({ ...(channel ? { channel } : {}), headless: true });
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const page = await desktop.newPage();
   page.setDefaultTimeout(20000);

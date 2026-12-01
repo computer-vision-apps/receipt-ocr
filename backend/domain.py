@@ -1,8 +1,9 @@
 """Deterministic extraction and auditable exact-money reconciliation."""
 
+import re
 from collections import defaultdict
 from datetime import date, datetime
-import re
+from typing import Any
 
 LOCALES = {"en-US": "USD", "de-DE": "EUR"}
 MONEY_LIMIT = 99_999_999
@@ -115,8 +116,10 @@ def difference(values):
 
 
 def proposal(tokens, locale):
-    values = dict(merchant=None, date=None, tax=None, discount=None, total=None, items=[])
-    sources = dict(merchant=None, date=None, tax=None, discount=None, total=None, items=[])
+    items: list[dict[str, Any]] = []
+    item_sources: list[dict[str, Any]] = []
+    values: dict[str, Any] = dict(merchant=None, date=None, tax=None, discount=None, total=None, items=items)
+    sources: dict[str, Any] = dict(merchant=None, date=None, tax=None, discount=None, total=None, items=item_sources)
     alternatives = defaultdict(set)
     for line in token_lines(tokens):
         text = " ".join(token["text"] for token in line)
@@ -133,12 +136,16 @@ def proposal(tokens, locale):
                 value = abs(value) if key == "discount" else value
                 alternatives[key].add(value)
                 values[key], sources[key] = value, evidence(suffix)
-            elif not SKIP.search(label) and "[redacted]" not in label and len(values["items"]) < MAX_ITEMS:
-                values["items"].append({"name": label[:100], "amount": value})
-                sources["items"].append({"name": evidence(line[:-len(suffix)]), "amount": evidence(suffix)})
-        elif values["merchant"] is None and not SKIP.search(text) and "[redacted]" not in text:
-            if sum(char.isalpha() for char in text) >= 2:
-                values["merchant"], sources["merchant"] = text[:100], evidence(line)
+            elif not SKIP.search(label) and "[redacted]" not in label and len(items) < MAX_ITEMS:
+                items.append({"name": label[:100], "amount": value})
+                item_sources.append({"name": evidence(line[:-len(suffix)]), "amount": evidence(suffix)})
+        elif (
+            values["merchant"] is None
+            and not SKIP.search(text)
+            and "[redacted]" not in text
+            and sum(char.isalpha() for char in text) >= 2
+        ):
+            values["merchant"], sources["merchant"] = text[:100], evidence(line)
     delta = difference(values)
     warnings = [f"missing_{key}" for key in ("merchant", "date", "total") if values[key] is None]
     if not values["items"]:

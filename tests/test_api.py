@@ -1,0 +1,237 @@
+import base64
+import time
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend.app import create_app
+from backend.geometry import preprocess
+from backend.media import prepare
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = ROOT / "evaluation/images/grocer-01.jpg"
+WRITE_HEADERS = {"X-Receipt-Client": "1"}
+
+
+class StubPipeline:
+    async def run(self, raw: bytes, *, corrected: bool = True):
+        if raw == b"%PDF-corrupt":
+            from backend.pipeline import PipelineError
+
+            raise PipelineError("corrupt_input")
+        pages = prepare(raw, corrected=corrected)
+        tokens = [
+            {
+                "id": "p0t0",
+                "page": 0,
+                "line": [1, 1, 0],
+                "text": "Birch",
+                "box": [10, 10, 40, 20],
+                "confidence": 95.0,
+            },
+            {
+                "id": "p0t1",
+                "page": 0,
+                "line": [1, 1, 0],
+                "text": "Market",
+                "box": [55, 10, 50, 20],
+                "confidence": 94.0,
+            },
+            {
+                "id": "p0t2",
+                "page": 0,
+                "line": [1, 1, 1],
+                "text": "Apples",
+                "box": [10, 40, 50, 20],
+                "confidence": 92.0,
+            },
+            {
+                "id": "p0t3",
+                "page": 0,
+                "line": [1, 1, 1],
+                "text": "8.00",
+                "box": [80, 40, 40, 20],
+                "confidence": 93.0,
+            },
+            {
+                "id": "p0t4",
+                "page": 0,
+                "line": [1, 1, 2],
+                "text": "Tax",
+                "box": [10, 70, 30, 20],
+                "confidence": 91.0,
+            },
+            {
+                "id": "p0t5",
+                "page": 0,
+                "line": [1, 1, 2],
+                "text": "0.64",
+                "box": [80, 70, 40, 20],
+                "confidence": 91.0,
+            },
+            {
+                "id": "p0t6",
+                "page": 0,
+                "line": [1, 1, 3],
+                "text": "Total",
+                "box": [10, 100, 40, 20],
+                "confidence": 96.0,
+            },
+            {
+                "id": "p0t7",
+                "page": 0,
+                "line": [1, 1, 3],
+                "text": "8.64",
+                "box": [80, 100, 40, 20],
+                "confidence": 96.0,
+            },
+        ]
+        return {"pages": pages, "tokens": tokens, "latencyMs": 12.5}
+
+
+def test_api_lifecycle_headers_limits_and_exports():
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        app = create_app(Path(folder), pipeline=StubPipeline())
+        with TestClient(app, base_url="http://127.0.0.1:8050") as client:
+            live = client.get("/health/live")
+            assert live.status_code == 200
+            assert live.json()["status"] == "ok"
+            assert live.headers["x-frame-options"] == "DENY"
+            assert live.headers["cache-control"] == "no-store"
+
+            assert client.get("/samples/receipt.jpg").status_code == 200
+            assert client.get("/favicon.ico").status_code == 204
+            assert client.get("/health/live", headers={"Host": "evil.example"}).status_code == 403
+
+            # Boundary checks: missing CSRF header, bad origin, invalid locale, bad content-length
+            assert client.post("/api/v1/documents", content=b"123").status_code == 403
+            assert (
+                client.get("/api/v1/documents", headers={"Origin": "https://evil.example"}).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/documents?locale=xx-YY",
+                    headers=WRITE_HEADERS,
+                    content=b"123",
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/api/v1/documents",
+                    headers={**WRITE_HEADERS, "Content-Encoding": "gzip"},
+                    content=b"123",
+                ).status_code
+                == 415
+            )
+            assert (
+                client.post(
+                    "/api/v1/documents",
+                    headers={**WRITE_HEADERS, "Content-Length": "bad"},
+                    content=b"123",
+                ).status_code
+                == 400
+            )
+            assert (
+                client.post("/api/v1/documents", headers=WRITE_HEADERS, content=b"").status_code
+                == 400
+            )
+
+            raw = FIXTURE.read_bytes()
+            created = client.post("/api/v1/documents?locale=en-US", headers=WRITE_HEADERS, content=raw)
+            assert created.status_code == 202
+            doc_id = created.json()["documentId"]
+
+            detail = None
+            for _ in range(30):
+                res = client.get(f"/api/v1/documents/{doc_id}")
+                assert res.status_code == 200
+                detail = res.json()
+                if detail["status"] != "processing":
+                    break
+                time.sleep(0.02)
+            assert detail is not None
+            assert detail["status"] == "needs_review"
+            assert detail["previewAvailable"] is True
+            assert len(client.get("/api/v1/documents").json()["documents"]) == 1
+
+            orig_png = client.get(f"/api/v1/documents/{doc_id}/pages/0/original")
+            corr_png = client.get(f"/api/v1/documents/{doc_id}/pages/0/corrected")
+            assert orig_png.status_code == 200 and orig_png.headers["content-type"] == "image/png"
+            assert corr_png.status_code == 200 and corr_png.headers["content-type"] == "image/png"
+            assert client.get(f"/api/v1/documents/{doc_id}/pages/1/original").status_code == 404
+            assert client.get(f"/api/v1/documents/{doc_id}/export").status_code == 409
+
+            invalid_review = client.patch(
+                f"/api/v1/documents/{doc_id}/review",
+                headers=WRITE_HEADERS,
+                content=b"{not-json",
+            )
+            assert invalid_review.status_code == 422
+
+            payload = {
+                "version": 0,
+                "merchant": "Birch Market",
+                "date": "2026-06-10",
+                "tax": "0.64",
+                "discount": "",
+                "total": "8.64",
+                "items": [{"name": "Apples", "amount": "8.00"}],
+                "confirmed": True,
+                "acceptDiscrepancy": False,
+            }
+            saved = client.patch(f"/api/v1/documents/{doc_id}/review", headers=WRITE_HEADERS, json=payload)
+            assert saved.status_code == 200
+            assert saved.json()["status"] == "confirmed"
+            assert saved.json()["version"] == 1
+
+            conflict = client.patch(f"/api/v1/documents/{doc_id}/review", headers=WRITE_HEADERS, json=payload)
+            assert conflict.status_code == 409
+
+            exp_json = client.get(f"/api/v1/documents/{doc_id}/export?format=json")
+            assert exp_json.status_code == 200
+            assert exp_json.json()["totalMinor"] == 864
+            exp_csv = client.get(f"/api/v1/documents/{doc_id}/export?format=csv")
+            assert exp_csv.status_code == 200
+            assert "Apples,800" in exp_csv.text
+
+            deleted = client.delete(f"/api/v1/documents/{doc_id}", headers=WRITE_HEADERS)
+            assert deleted.status_code == 204
+            assert client.get(f"/api/v1/documents/{doc_id}").status_code == 404
+
+            # Failed document path
+            failed = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=b"%PDF-corrupt")
+            assert failed.status_code == 202
+            fail_id = failed.json()["documentId"]
+            for _ in range(30):
+                row = client.get(f"/api/v1/documents/{fail_id}").json()
+                if row["status"] == "failed":
+                    assert row["errorCode"] == "corrupt_input"
+                    break
+                time.sleep(0.02)
+
+
+def test_geometry_deskew_and_media_prepare_paths():
+    canvas = np.full((320, 420, 3), 245, dtype=np.uint8)
+    for row in range(60, 260, 32):
+        cv2.putText(canvas, f"Item {row} 12.50", (40, row), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (20, 20, 20), 2)
+    rot = cv2.getRotationMatrix2D((210, 160), 3.5, 1.0)
+    tilted = cv2.warpAffine(canvas, rot, (420, 320), borderValue=(245, 245, 245))
+    clean, matrix, metrics = preprocess(tilted)
+    assert clean.shape[:2] == (320, 420)
+    assert matrix.shape == (3, 3)
+    assert abs(metrics["deskewDegrees"]) > 0.8
+
+    buf = BytesIO()
+    Image.fromarray(tilted).save(buf, format="PNG")
+    prepared = prepare(buf.getvalue(), corrected=False)
+    assert len(prepared) == 1
+    assert prepared[0]["corrected"]["data"] == prepared[0]["original"]["data"]
+    assert base64.b64decode(prepared[0]["original"]["data"]).startswith(b"\x89PNG")

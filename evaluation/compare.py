@@ -2,11 +2,11 @@
 
 import argparse
 import asyncio
-from collections import defaultdict
 import hashlib
 import json
-from pathlib import Path
 import platform
+from collections import defaultdict
+from pathlib import Path
 from statistics import median, quantiles
 
 from backend.domain import proposal, token_lines
@@ -42,7 +42,10 @@ def observe(fixture, result, elapsed):
         fields[key] = {"exact": exact, "tp": expected and present and exact,
                        "fp": present and not exact, "fn": expected and not exact}
     return {
-        "id": fixture["id"], "split": fixture["split"], "template": fixture["template"], "condition": fixture["condition"],
+        "id": fixture["id"],
+        "split": fixture["split"],
+        "template": fixture["template"],
+        "condition": fixture["condition"],
         "charEdits": distance(expect, recognized), "chars": len(expect),
         "wordEdits": distance(expect.split(), recognized.split()), "words": len(expect.split()),
         "fields": fields, "latencyMs": result["latencyMs"] if result else elapsed,
@@ -109,10 +112,17 @@ async def compare(args):
         "datasetSha256": hashlib.sha256(manifest_bytes).hexdigest(), "split": args.split, "engine": OCR_VERSION,
         "platform": platform.system(), "python": platform.python_version(), "cpu": args.cpu,
         "config": "CPU sequential, fresh decoder and OCR process per observation, alternating method order, PSM 6",
-        "normalization": "Collapse whitespace only. CER and WER are micro-averaged edit distance; field types are exact.",
-        "sourceHashes": {name: hashlib.sha256((ROOT.parent / name).read_bytes()).hexdigest()
-                         for name in ("backend/geometry.py", "backend/media.py", "backend/domain.py",
-                                      "backend/ocr.mjs", "backend/pipeline.py", "package-lock.json", "backend/requirements.lock.txt", "evaluation/compare.py")},
+        "normalization": (
+            "Collapse whitespace only. CER and WER are micro-averaged edit distance; field types are exact."
+        ),
+        "sourceHashes": {
+            name: hashlib.sha256((ROOT.parent / name).read_bytes()).hexdigest()
+            for name in (
+                "backend/geometry.py", "backend/media.py", "backend/domain.py",
+                "backend/ocr.mjs", "backend/pipeline.py", "package-lock.json",
+                "backend/requirements.lock.txt", "evaluation/compare.py",
+            )
+        },
         "summary": {key: summary(rows) for key, rows in sorted(groups.items())},
         "observations": records,
     }

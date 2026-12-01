@@ -1,16 +1,15 @@
 """Short-lived worker for bounded untrusted image/PDF decoding and preprocessing."""
 
 import base64
-from contextlib import closing
-from io import BytesIO
 import json
 import math
 import sys
+from contextlib import closing
+from io import BytesIO
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
-
 
 from backend.geometry import preprocess
 

@@ -74,9 +74,10 @@ def render(template, index, lines, condition, rng):
         xx = np.arange(width) / width
         paper = (paper * (0.48 + 0.52 * np.clip((xx - 0.18) * 1.8, 0, 1))[None, :, None]).astype(np.uint8)
     if condition not in {"clean", "small-type"}:
-        src = np.float32([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]])
+        src = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=np.float32)
         jitter = rng.integers(-9, 10, (4, 2))
-        dst = src + np.float32([[47, 40], [8, 17], [49, 80], [13, 25]]) + jitter.astype(np.float32)
+        offset = np.array([[47, 40], [8, 17], [49, 80], [13, 25]], dtype=np.float32)
+        dst = src + offset + jitter.astype(np.float32)
         transform = cv2.getPerspectiveTransform(src, dst)
         paper = cv2.warpPerspective(paper, transform, (width + 80, height + 105), borderValue=(60, 72, 80))
     if condition == "blur":
