@@ -23,30 +23,39 @@ def order_quad(points):
 def _approx_quad(contour):
     hull = cv2.convexHull(contour)
     peri = cv2.arcLength(hull, True)
-    for frac in (0.015, 0.022, 0.032, 0.045, 0.06):
+    for frac in (0.014, 0.020, 0.028, 0.036):
         poly = cv2.approxPolyDP(hull, frac * peri, True)
         if len(poly) == 4 and cv2.isContourConvex(poly):
             return poly.reshape(4, 2).astype(np.float32)
     return None
 
 
+def _edge_angle(a, b):
+    return float(np.degrees(np.arctan2(float(b[1] - a[1]), float(b[0] - a[0]))))
+
+
 def _sane_quad(pts, w, h):
     ordered = order_quad(pts)
     if ordered is None:
         return False
-    corners_at_edge = sum(1 for x, y in ordered if (x <= 3 or x >= w - 4) and (y <= 3 or y >= h - 4))
+    ul, ur, lr, ll = ordered
+    corners_at_edge = sum(1 for x, y in ordered if x <= 3 or x >= w - 4 or y <= 3 or y >= h - 4)
     if corners_at_edge >= 3:
         return False
     for idx in range(4):
         p0, p1, p2 = ordered[(idx - 1) % 4], ordered[idx], ordered[(idx + 1) % 4]
         v1, v2 = p0 - p1, p2 - p1
         n1, n2 = float(np.linalg.norm(v1)), float(np.linalg.norm(v2))
-        if n1 < 0.12 * min(w, h) or n2 < 0.12 * min(w, h):
+        if n1 < 0.14 * min(w, h) or n2 < 0.14 * min(w, h):
             return False
         deg = float(np.degrees(np.arccos(np.clip(float(np.dot(v1, v2) / (n1 * n2)), -1.0, 1.0))))
-        if not 50.0 <= deg <= 130.0:
+        if not 62.0 <= deg <= 118.0:
             return False
-    return True
+    top_ang, bot_ang = _edge_angle(ul, ur), _edge_angle(ll, lr)
+    left_ang, right_ang = _edge_angle(ul, ll) - 90.0, _edge_angle(ur, lr) - 90.0
+    if abs(top_ang - bot_ang) > 10.0 or abs(left_ang - right_ang) > 10.0:
+        return False
+    return max(abs(top_ang), abs(bot_ang), abs(left_ang), abs(right_ang)) <= 20.0
 
 
 def _score_candidate(gray, grad_mag, pts):
@@ -71,10 +80,10 @@ def _score_candidate(gray, grad_mag, pts):
         vals = grad_mag[edge_mask > 0]
         if vals.size:
             edge_scores.append(float(np.mean(vals)))
-    if sides_with_exterior < 2 or len(edge_scores) < 4:
+    if sides_with_exterior < 3 or len(edge_scores) < 4:
         return None
     contrast = float(np.median(gray[mask_in > 0])) - float(np.median(gray[ring]))
-    if contrast < 8.0:
+    if contrast < 10.0:
         return None
     return min(edge_scores) * 0.5 + (sum(edge_scores) / 4.0) * 0.5 + min(contrast, 60.0) * 0.35
 
@@ -118,7 +127,7 @@ def page_quad(image):
     best, best_score = None, -1.0
     for c in candidates:
         c_area = cv2.contourArea(c)
-        if not 0.14 <= c_area / float(sw * sh) <= 0.90:
+        if not 0.14 <= c_area / float(sw * sh) <= 0.88:
             continue
         quad = _approx_quad(c)
         if quad is None:
@@ -129,7 +138,7 @@ def page_quad(image):
             continue
         q_area = cv2.contourArea(quad)
         sol = min(c_area, q_area) / max(1.0, max(c_area, q_area))
-        if sol < 0.88:
+        if sol < 0.90:
             continue
         sc = _score_candidate(small_gray, grad_mag, quad)
         if sc is None:

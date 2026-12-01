@@ -8,8 +8,8 @@
   "config": "CPU sequential, fresh decoder and OCR process per observation, alternating method order, PSM 6",
   "normalization": "Collapse whitespace only. CER and WER are micro-averaged edit distance; field types are exact.",
   "sourceHashes": {
-    "backend/geometry.py": "0d4fa0abf122ec492b1443af3e5bad59a6abc130e4ff9b305f137b8ce77d6b67",
-    "backend/media.py": "1d5318ccf9b3914dfa56b3f10e342427696df596bcfc813663effa0ce9784964",
+    "backend/geometry.py": "b2d05a24b3d4e4d52b6dc71eac736c13cab95410e6975719a76abb6d0935d1c4",
+    "backend/media.py": "dd32509dc92c9f1eea6945eaef78e3646daec8417f99122e27054f262a1c7ce5",
     "backend/domain.py": "14eb362ab31f68ae344ba79b619506872ba4fcc23b5b6f951a9ba9695e7fcf76",
     "backend/ocr/doctr_engine.py": "227dcd8f2ce0a1fab92be22834c7e48c592f8cbebddc9ea76ce59b68452e0dbc",
     "backend/pipeline.py": "2df44b586296520af2b8997cc6408dc67d4adb3c8cb2f70c26d54983647bf11a",
@@ -23,23 +23,23 @@
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.0273,
-      "wer": 0.0926,
-      "fieldExact": 0.875,
+      "cer": 0.0848,
+      "wer": 0.2037,
+      "fieldExact": 0.7083,
       "fieldExactByKey": {
-        "merchant": 1.0,
+        "merchant": 0.5,
         "date": 0.75,
-        "tax": 0.75,
-        "discount": 1.0,
-        "total": 1.0,
-        "items": 0.75
+        "tax": 1.0,
+        "discount": 0.75,
+        "total": 0.75,
+        "items": 0.5
       },
-      "fieldPrecision": 0.8571,
-      "fieldRecall": 0.8571,
-      "medianMs": 1240.0,
-      "p95Ms": 1297.4,
-      "receiptsPerSecond": 0.8,
-      "quadrilaterals": 3
+      "fieldPrecision": 0.7778,
+      "fieldRecall": 0.6667,
+      "medianMs": 1294.2,
+      "p95Ms": 1488.9,
+      "receiptsPerSecond": 0.75,
+      "quadrilaterals": 1
     },
     "development/cafe/raw": {
       "receipts": 4,
@@ -59,9 +59,9 @@
       },
       "fieldPrecision": 0.8824,
       "fieldRecall": 0.7143,
-      "medianMs": 1268.9,
-      "p95Ms": 1373.2,
-      "receiptsPerSecond": 0.8,
+      "medianMs": 1192.5,
+      "p95Ms": 1220.2,
+      "receiptsPerSecond": 0.84,
       "quadrilaterals": 0
     },
     "development/corrected": {
@@ -69,46 +69,46 @@
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.0223,
-      "wer": 0.0933,
-      "fieldExact": 0.875,
+      "cer": 0.0446,
+      "wer": 0.14,
+      "fieldExact": 0.7917,
       "fieldExactByKey": {
-        "merchant": 0.8333,
+        "merchant": 0.6667,
         "date": 0.9167,
-        "tax": 0.8333,
-        "discount": 0.9167,
-        "total": 1.0,
-        "items": 0.75
+        "tax": 0.9167,
+        "discount": 0.8333,
+        "total": 0.75,
+        "items": 0.6667
       },
-      "fieldPrecision": 0.8852,
-      "fieldRecall": 0.8571,
-      "medianMs": 1213.8,
-      "p95Ms": 1299.2,
-      "receiptsPerSecond": 0.82,
-      "quadrilaterals": 8
+      "fieldPrecision": 0.8571,
+      "fieldRecall": 0.7619,
+      "medianMs": 1266.1,
+      "p95Ms": 1443.7,
+      "receiptsPerSecond": 0.77,
+      "quadrilaterals": 4
     },
     "development/grocer/corrected": {
       "receipts": 4,
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.0205,
-      "wer": 0.08,
-      "fieldExact": 0.875,
+      "cer": 0.0239,
+      "wer": 0.1,
+      "fieldExact": 0.7917,
       "fieldExactByKey": {
         "merchant": 0.75,
         "date": 1.0,
         "tax": 0.75,
         "discount": 1.0,
-        "total": 1.0,
+        "total": 0.5,
         "items": 0.75
       },
-      "fieldPrecision": 0.9,
-      "fieldRecall": 0.8571,
-      "medianMs": 1220.2,
-      "p95Ms": 1288.8,
-      "receiptsPerSecond": 0.82,
-      "quadrilaterals": 3
+      "fieldPrecision": 0.8889,
+      "fieldRecall": 0.7619,
+      "medianMs": 1284.0,
+      "p95Ms": 1361.4,
+      "receiptsPerSecond": 0.78,
+      "quadrilaterals": 2
     },
     "development/grocer/raw": {
       "receipts": 4,
@@ -128,9 +128,9 @@
       },
       "fieldPrecision": 0.875,
       "fieldRecall": 0.6667,
-      "medianMs": 1191.2,
-      "p95Ms": 4596.0,
-      "receiptsPerSecond": 0.46,
+      "medianMs": 1203.7,
+      "p95Ms": 5461.7,
+      "receiptsPerSecond": 0.41,
       "quadrilaterals": 0
     },
     "development/kiosk/corrected": {
@@ -151,10 +151,10 @@
       },
       "fieldPrecision": 0.9,
       "fieldRecall": 0.8571,
-      "medianMs": 1174.0,
-      "p95Ms": 1195.9,
-      "receiptsPerSecond": 0.86,
-      "quadrilaterals": 2
+      "medianMs": 1229.0,
+      "p95Ms": 1360.0,
+      "receiptsPerSecond": 0.79,
+      "quadrilaterals": 1
     },
     "development/kiosk/raw": {
       "receipts": 4,
@@ -174,9 +174,9 @@
       },
       "fieldPrecision": 0.9,
       "fieldRecall": 0.8571,
-      "medianMs": 1170.3,
-      "p95Ms": 1210.2,
-      "receiptsPerSecond": 0.86,
+      "medianMs": 1131.3,
+      "p95Ms": 1167.0,
+      "receiptsPerSecond": 0.88,
       "quadrilaterals": 0
     },
     "development/raw": {
@@ -197,9 +197,9 @@
       },
       "fieldPrecision": 0.8868,
       "fieldRecall": 0.746,
-      "medianMs": 1191.2,
-      "p95Ms": 3097.9,
-      "receiptsPerSecond": 0.65,
+      "medianMs": 1171.8,
+      "p95Ms": 3471.4,
+      "receiptsPerSecond": 0.63,
       "quadrilaterals": 0
     },
     "evaluation/bakery/corrected": {
@@ -207,22 +207,22 @@
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.0332,
+      "cer": 0.0399,
       "wer": 0.1522,
-      "fieldExact": 0.6667,
+      "fieldExact": 0.7083,
       "fieldExactByKey": {
         "merchant": 0.0,
         "date": 1.0,
         "tax": 0.75,
         "discount": 0.75,
-        "total": 0.75,
+        "total": 1.0,
         "items": 0.75
       },
-      "fieldPrecision": 0.7222,
-      "fieldRecall": 0.619,
-      "medianMs": 1274.6,
-      "p95Ms": 1412.9,
-      "receiptsPerSecond": 0.78,
+      "fieldPrecision": 0.7368,
+      "fieldRecall": 0.6667,
+      "medianMs": 1202.5,
+      "p95Ms": 1275.6,
+      "receiptsPerSecond": 0.83,
       "quadrilaterals": 2
     },
     "evaluation/bakery/raw": {
@@ -243,9 +243,9 @@
       },
       "fieldPrecision": 0.7059,
       "fieldRecall": 0.5714,
-      "medianMs": 1228.3,
-      "p95Ms": 1264.8,
-      "receiptsPerSecond": 0.84,
+      "medianMs": 1095.5,
+      "p95Ms": 1133.3,
+      "receiptsPerSecond": 0.91,
       "quadrilaterals": 0
     },
     "evaluation/bookshop/corrected": {
@@ -253,23 +253,23 @@
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.0962,
-      "wer": 0.1957,
-      "fieldExact": 0.75,
+      "cer": 0.0378,
+      "wer": 0.1522,
+      "fieldExact": 0.7083,
       "fieldExactByKey": {
         "merchant": 1.0,
-        "date": 0.25,
-        "tax": 0.75,
+        "date": 0.5,
+        "tax": 0.5,
         "discount": 1.0,
-        "total": 0.75,
+        "total": 0.5,
         "items": 0.75
       },
-      "fieldPrecision": 0.8333,
-      "fieldRecall": 0.7143,
-      "medianMs": 1183.5,
-      "p95Ms": 1238.4,
-      "receiptsPerSecond": 0.84,
-      "quadrilaterals": 3
+      "fieldPrecision": 0.8235,
+      "fieldRecall": 0.6667,
+      "medianMs": 1261.7,
+      "p95Ms": 1304.5,
+      "receiptsPerSecond": 0.8,
+      "quadrilaterals": 2
     },
     "evaluation/bookshop/raw": {
       "receipts": 4,
@@ -289,9 +289,9 @@
       },
       "fieldPrecision": 0.6667,
       "fieldRecall": 0.4762,
-      "medianMs": 1146.3,
-      "p95Ms": 1230.8,
-      "receiptsPerSecond": 0.86,
+      "medianMs": 1081.4,
+      "p95Ms": 1129.5,
+      "receiptsPerSecond": 0.91,
       "quadrilaterals": 0
     },
     "evaluation/corrected": {
@@ -299,44 +299,44 @@
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.1893,
-      "wer": 0.3904,
-      "fieldExact": 0.5278,
+      "cer": 0.1806,
+      "wer": 0.3973,
+      "fieldExact": 0.5139,
       "fieldExactByKey": {
         "merchant": 0.3333,
-        "date": 0.4167,
-        "tax": 0.5833,
+        "date": 0.5,
+        "tax": 0.4167,
         "discount": 0.8333,
         "total": 0.5,
         "items": 0.5
       },
-      "fieldPrecision": 0.617,
-      "fieldRecall": 0.4603,
-      "medianMs": 1196.5,
-      "p95Ms": 1452.3,
+      "fieldPrecision": 0.6222,
+      "fieldRecall": 0.4444,
+      "medianMs": 1247.3,
+      "p95Ms": 1294.0,
       "receiptsPerSecond": 0.81,
-      "quadrilaterals": 7
+      "quadrilaterals": 6
     },
     "evaluation/hardware/corrected": {
       "receipts": 4,
       "failures": 0,
       "skipped": 0,
       "emptyOcr": 0,
-      "cer": 0.4159,
-      "wer": 0.7593,
-      "fieldExact": 0.1667,
+      "cer": 0.4373,
+      "wer": 0.8148,
+      "fieldExact": 0.125,
       "fieldExactByKey": {
         "merchant": 0.0,
         "date": 0.0,
-        "tax": 0.25,
+        "tax": 0.0,
         "discount": 0.75,
         "total": 0.0,
         "items": 0.0
       },
-      "fieldPrecision": 0.0909,
-      "fieldRecall": 0.0476,
-      "medianMs": 1190.0,
-      "p95Ms": 1432.1,
+      "fieldPrecision": 0.0,
+      "fieldRecall": 0.0,
+      "medianMs": 1254.3,
+      "p95Ms": 1273.3,
       "receiptsPerSecond": 0.8,
       "quadrilaterals": 2
     },
@@ -358,9 +358,9 @@
       },
       "fieldPrecision": 0.0,
       "fieldRecall": 0.0,
-      "medianMs": 1183.8,
-      "p95Ms": 1200.9,
-      "receiptsPerSecond": 0.85,
+      "medianMs": 1110.6,
+      "p95Ms": 1136.2,
+      "receiptsPerSecond": 0.9,
       "quadrilaterals": 0
     },
     "evaluation/raw": {
@@ -381,9 +381,9 @@
       },
       "fieldPrecision": 0.55,
       "fieldRecall": 0.3492,
-      "medianMs": 1183.8,
-      "p95Ms": 1258.8,
-      "receiptsPerSecond": 0.85,
+      "medianMs": 1095.5,
+      "p95Ms": 1139.5,
+      "receiptsPerSecond": 0.91,
       "quadrilaterals": 0
     }
   },
@@ -435,7 +435,7 @@
           "fn": false
         }
       },
-      "latencyMs": 5194.7,
+      "latencyMs": 6208.0,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/10/2026 Apples 3.25 Oat Milk 4.75 Tax 0.64 Total 8.64",
       "predictedFields": {
@@ -504,7 +504,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1168.1,
+      "latencyMs": 1176.0,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/10/2026 Apples 3.25 Oat Milk 4.75 Tax 0.64 Total 8.64",
       "predictedFields": {
@@ -573,7 +573,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1177.1,
+      "latencyMs": 1365.6,
       "quadDetected": true,
       "recognizedText": "Birch Market 06/11/2026 Apples 4.38 Oat Milk 4.86 Tax 0.73 Total 9.97",
       "predictedFields": {
@@ -642,7 +642,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1179.1,
+      "latencyMs": 1175.0,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/11/2026 Apples 4.38 Oat Milk 4.86 Tax 0.73 Total 9.97",
       "predictedFields": {
@@ -711,7 +711,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1150.2,
+      "latencyMs": 1232.4,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/12/2026 Apples 5.51 Oat Milk 4.97 Discount -0.50 Tax 0.82 Total 10.80",
       "predictedFields": {
@@ -738,9 +738,9 @@
       "split": "development",
       "template": "grocer",
       "condition": "shadow",
-      "charEdits": 0,
+      "charEdits": 1,
       "chars": 85,
-      "wordEdits": 0,
+      "wordEdits": 1,
       "words": 14,
       "fields": {
         "merchant": {
@@ -768,10 +768,10 @@
           "fn": false
         },
         "total": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "items": {
           "exact": true,
@@ -780,15 +780,15 @@
           "fn": false
         }
       },
-      "latencyMs": 1293.3,
+      "latencyMs": 1230.5,
       "quadDetected": true,
-      "recognizedText": "Birch Market 06/12/2026 Apples 5.51 Oat Milk 4.97 Discount -0.50 Tax 0.82 Total 10.80",
+      "recognizedText": "Birch Market 06/12/2026 Apples 5.51 Oat Milk 4.97 Discount -0.50 Tax 0.82 Total 10,80",
       "predictedFields": {
         "merchant": "Birch Market",
         "date": "2026-06-12",
         "tax": 82,
         "discount": 50,
-        "total": 1080,
+        "total": null,
         "items": [
           {
             "name": "Apples",
@@ -837,10 +837,10 @@
           "fn": false
         },
         "total": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "items": {
           "exact": false,
@@ -849,15 +849,15 @@
           "fn": true
         }
       },
-      "latencyMs": 1263.2,
-      "quadDetected": true,
+      "latencyMs": 1337.5,
+      "quadDetected": false,
       "recognizedText": "Birch Morket 06/13/2026 Apples 6.64 Oet MR 5.08 Tex 0.91 Total 12.63",
       "predictedFields": {
         "merchant": "Birch Morket",
         "date": "2026-06-13",
         "tax": null,
         "discount": null,
-        "total": 1263,
+        "total": null,
         "items": [
           {
             "name": "Apples",
@@ -922,7 +922,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1203.2,
+      "latencyMs": 1157.6,
       "quadDetected": false,
       "recognizedText": "Birch Morket 06/13/2026 Apples 6.64 Oet MR 5.08 Tex 0.91 Total 12.63",
       "predictedFields": {
@@ -995,7 +995,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1382.4,
+      "latencyMs": 1170.0,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2028-06-10 ess 386 Toost 537 Sales Tax 0.64 Amount Due 9.57",
       "predictedFields": {
@@ -1013,7 +1013,7 @@
       "split": "development",
       "template": "cafe",
       "condition": "small-type",
-      "charEdits": 9,
+      "charEdits": 10,
       "chars": 78,
       "wordEdits": 5,
       "words": 13,
@@ -1031,10 +1031,10 @@
           "fn": true
         },
         "tax": {
-          "exact": false,
-          "tp": false,
-          "fp": true,
-          "fn": true
+          "exact": true,
+          "tp": true,
+          "fp": false,
+          "fn": false
         },
         "discount": {
           "exact": true,
@@ -1051,25 +1051,20 @@
         "items": {
           "exact": false,
           "tp": false,
-          "fp": true,
+          "fp": false,
           "fn": true
         }
       },
-      "latencyMs": 1306.5,
+      "latencyMs": 1226.0,
       "quadDetected": false,
-      "recognizedText": "Copper Cafe 2028-06-10 wess 356 Toost 5.37 Sales Tax 0.84 Amount Due 9.57",
+      "recognizedText": "Copper Cafe 2028-06-10 ess 386 Toost 537 Sales Tax 0.64 Amount Due 9.57",
       "predictedFields": {
         "merchant": "Copper Cafe",
         "date": "2028-06-10",
-        "tax": 84,
+        "tax": 64,
         "discount": null,
         "total": 957,
-        "items": [
-          {
-            "name": "Toost",
-            "amount": 537
-          }
-        ]
+        "items": []
       },
       "method": "corrected"
     },
@@ -1120,7 +1115,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1245.7,
+      "latencyMs": 1521.6,
       "quadDetected": true,
       "recognizedText": "Copper Cafe 2026-06-11 Espresso 4.69 Toast 5.48 Sales Tax 0.73 Amount Due 10.90",
       "predictedFields": {
@@ -1189,7 +1184,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1216.6,
+      "latencyMs": 1214.4,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2026-06-11 Espresso 4.69 Toast 5.48 Sales Tax 0.73 Amount Due 10.90",
       "predictedFields": {
@@ -1258,7 +1253,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1321.2,
+      "latencyMs": 1170.6,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2026-06-12 Espresso 5.82 Toast 5.59 Discount -0.63 Sales Tax 0.82 Amount Due 11.60",
       "predictedFields": {
@@ -1285,16 +1280,16 @@
       "split": "development",
       "template": "cafe",
       "condition": "crumple",
-      "charEdits": 0,
+      "charEdits": 17,
       "chars": 94,
-      "wordEdits": 0,
+      "wordEdits": 5,
       "words": 15,
       "fields": {
         "merchant": {
-          "exact": true,
-          "tp": true,
-          "fp": false,
-          "fn": false
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
         },
         "date": {
           "exact": true,
@@ -1309,10 +1304,10 @@
           "fn": false
         },
         "discount": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "total": {
           "exact": true,
@@ -1321,28 +1316,24 @@
           "fn": false
         },
         "items": {
-          "exact": true,
-          "tp": true,
-          "fp": false,
-          "fn": false
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
         }
       },
-      "latencyMs": 1234.2,
-      "quadDetected": true,
-      "recognizedText": "Copper Cafe 2026-06-12 Espresso 5.82 Toast 5.59 Discount -0.63 Sales Tax 0.82 Amount Due 11.60",
+      "latencyMs": 1285.2,
+      "quadDetected": false,
+      "recognizedText": "Copper Cofe 2026-06-12 5.82 Espresso 5.59 Toast 0.63 Discount Sales Tax 0.82 Amount Due 11.60",
       "predictedFields": {
-        "merchant": "Copper Cafe",
+        "merchant": "Copper Cofe",
         "date": "2026-06-12",
         "tax": 82,
-        "discount": 63,
+        "discount": null,
         "total": 1160,
         "items": [
           {
             "name": "Espresso",
-            "amount": 582
-          },
-          {
-            "name": "Toast",
             "amount": 559
           }
         ]
@@ -1354,16 +1345,16 @@
       "split": "development",
       "template": "cafe",
       "condition": "shadow",
-      "charEdits": 0,
+      "charEdits": 1,
       "chars": 79,
-      "wordEdits": 0,
+      "wordEdits": 1,
       "words": 13,
       "fields": {
         "merchant": {
-          "exact": true,
-          "tp": true,
-          "fp": false,
-          "fn": false
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
         },
         "date": {
           "exact": true,
@@ -1384,10 +1375,10 @@
           "fn": false
         },
         "total": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "items": {
           "exact": true,
@@ -1396,15 +1387,15 @@
           "fn": false
         }
       },
-      "latencyMs": 1229.5,
-      "quadDetected": true,
-      "recognizedText": "Copper Cafe 2026-06-13 Espresso 6.95 Toast 5.70 Sales Tax 0.91 Amount Due 13.56",
+      "latencyMs": 1303.3,
+      "quadDetected": false,
+      "recognizedText": "Copper Cofe 2026-06-13 Espresso 6.95 Toast 5.70 Sales Tax 0.91 Amount Due 13.56",
       "predictedFields": {
-        "merchant": "Copper Cafe",
+        "merchant": "Copper Cofe",
         "date": "2026-06-13",
         "tax": 91,
         "discount": null,
-        "total": 1356,
+        "total": null,
         "items": [
           {
             "name": "Espresso",
@@ -1465,7 +1456,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1072.4,
+      "latencyMs": 1221.2,
       "quadDetected": false,
       "recognizedText": "Copper Cofe 2026-06-13 Espresso 6.95 Toast 5.70 Sales Tax 0.91 Amount Due 13.56",
       "predictedFields": {
@@ -1534,7 +1525,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1175.9,
+      "latencyMs": 1133.3,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 10.06.2026 Brot 3,87 Saft 5,99 MwSt 0,64 Summe 10,50",
       "predictedFields": {
@@ -1603,7 +1594,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1129.5,
+      "latencyMs": 1211.0,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 10.06.2026 Brot 3,87 Saft 5,99 MwSt 0,64 Summe 10,50",
       "predictedFields": {
@@ -1672,7 +1663,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1183.9,
+      "latencyMs": 1380.0,
       "quadDetected": true,
       "recognizedText": "Linden Kiosk 11.06.2026 Brot 5,00 Saft 6,10 MwSt 0,73 Summe 11,83",
       "predictedFields": {
@@ -1741,7 +1732,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1216.3,
+      "latencyMs": 1099.4,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 11.06.2026 Brot 5,00 Saft 6,10 MwSt 0,73 Summe 11,83",
       "predictedFields": {
@@ -1810,7 +1801,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1164.8,
+      "latencyMs": 1172.9,
       "quadDetected": false,
       "recognizedText": "Uinden Kiosk 12.06.2026 Brot 6,13 Soft 6,21 Robott - 0,76 MwSt 0,82 Summe 12,40",
       "predictedFields": {
@@ -1883,11 +1874,11 @@
           "fn": true
         }
       },
-      "latencyMs": 1198.0,
+      "latencyMs": 1246.9,
       "quadDetected": false,
-      "recognizedText": "Unden Kiosk 12.06.2026 Brot 6,13 Soft 6,21 Robatt - 0,76 MwSt 0,82 Summe 12,40",
+      "recognizedText": "Uinden Kiosk 12.06.2026 Brot 6,13 Soft 6,21 Robott - 0,76 MwSt 0,82 Summe 12,40",
       "predictedFields": {
-        "merchant": "Unden Kiosk",
+        "merchant": "Uinden Kiosk",
         "date": "2026-06-12",
         "tax": 82,
         "discount": null,
@@ -1902,7 +1893,7 @@
             "amount": 621
           },
           {
-            "name": "Robatt",
+            "name": "Robott",
             "amount": -76
           }
         ]
@@ -1956,8 +1947,8 @@
           "fn": false
         }
       },
-      "latencyMs": 1164.1,
-      "quadDetected": true,
+      "latencyMs": 1205.9,
+      "quadDetected": false,
       "recognizedText": "Linden Kiosk 13.06.2026 Brot 7,26 Saft 6,32 MwSt 0,91 Summe 14,49",
       "predictedFields": {
         "merchant": "Linden Kiosk",
@@ -2025,7 +2016,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1076.9,
+      "latencyMs": 1129.4,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 13.06.2026 Brot 7,26 Saft 6,32 MwSt 0,91 Summe 14,49",
       "predictedFields": {
@@ -2094,7 +2085,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1202.3,
+      "latencyMs": 1139.3,
       "quadDetected": false,
       "recognizedText": "Teele 04/10/2024 Dolte 410 Gleves 661 les Tax 0.64 Amount Due 11A43",
       "predictedFields": {
@@ -2117,7 +2108,72 @@
       "split": "evaluation",
       "template": "hardware",
       "condition": "clean",
-      "charEdits": 18,
+      "charEdits": 21,
+      "chars": 78,
+      "wordEdits": 9,
+      "words": 13,
+      "fields": {
+        "merchant": {
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
+        },
+        "date": {
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
+        },
+        "tax": {
+          "exact": false,
+          "tp": false,
+          "fp": false,
+          "fn": true
+        },
+        "discount": {
+          "exact": true,
+          "tp": false,
+          "fp": false,
+          "fn": false
+        },
+        "total": {
+          "exact": false,
+          "tp": false,
+          "fp": false,
+          "fn": true
+        },
+        "items": {
+          "exact": false,
+          "tp": false,
+          "fp": true,
+          "fn": true
+        }
+      },
+      "latencyMs": 1260.2,
+      "quadDetected": false,
+      "recognizedText": "Teele 04/10/2024 Dolte 410 Gleves 661 les Tax 0.64 Amount Due 11A43",
+      "predictedFields": {
+        "merchant": "Teele",
+        "date": "2024-04-10",
+        "tax": null,
+        "discount": null,
+        "total": null,
+        "items": [
+          {
+            "name": "les Tax",
+            "amount": 64
+          }
+        ]
+      },
+      "method": "corrected"
+    },
+    {
+      "id": "hardware-02",
+      "split": "evaluation",
+      "template": "hardware",
+      "condition": "perspective",
+      "charEdits": 23,
       "chars": 78,
       "wordEdits": 10,
       "words": 13,
@@ -2159,84 +2215,19 @@
           "fn": true
         }
       },
-      "latencyMs": 1177.1,
-      "quadDetected": false,
-      "recognizedText": "Toolo 04/10/2026 Dolte 4.10 Gleves 661 5 les Tax 064 Amount Due 11A43",
+      "latencyMs": 1248.5,
+      "quadDetected": true,
+      "recognizedText": "Teele 04/11/2024 Bolte 5.91 Gleves 6.72 . aTax 073 Ameunt Due 12.76",
       "predictedFields": {
-        "merchant": "Toolo",
-        "date": "2026-04-10",
+        "merchant": "Teele",
+        "date": "2024-04-11",
         "tax": null,
         "discount": null,
         "total": null,
         "items": [
           {
-            "name": "Dolte",
-            "amount": 410
-          }
-        ]
-      },
-      "method": "corrected"
-    },
-    {
-      "id": "hardware-02",
-      "split": "evaluation",
-      "template": "hardware",
-      "condition": "perspective",
-      "charEdits": 20,
-      "chars": 78,
-      "wordEdits": 7,
-      "words": 13,
-      "fields": {
-        "merchant": {
-          "exact": false,
-          "tp": false,
-          "fp": true,
-          "fn": true
-        },
-        "date": {
-          "exact": false,
-          "tp": false,
-          "fp": true,
-          "fn": true
-        },
-        "tax": {
-          "exact": true,
-          "tp": true,
-          "fp": false,
-          "fn": false
-        },
-        "discount": {
-          "exact": true,
-          "tp": false,
-          "fp": false,
-          "fn": false
-        },
-        "total": {
-          "exact": false,
-          "tp": false,
-          "fp": false,
-          "fn": true
-        },
-        "items": {
-          "exact": false,
-          "tp": false,
-          "fp": true,
-          "fn": true
-        }
-      },
-      "latencyMs": 1144.2,
-      "quadDetected": true,
-      "recognizedText": "- Toolo 04/11/2024 Delte 5.31 Gleves 6.72 Tax 0.73 Ameunt Due 12.76",
-      "predictedFields": {
-        "merchant": "- Toolo",
-        "date": "2024-04-11",
-        "tax": 73,
-        "discount": null,
-        "total": null,
-        "items": [
-          {
-            "name": "Delte",
-            "amount": 531
+            "name": "Bolte",
+            "amount": 591
           },
           {
             "name": "Gleves",
@@ -2297,7 +2288,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1117.3,
+      "latencyMs": 1070.4,
       "quadDetected": false,
       "recognizedText": "- % Toele 06/11/2028 Dolte 5.31 deves 6.72 SalesTax 073 Ameunt Due 12.76",
       "predictedFields": {
@@ -2366,7 +2357,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1175.0,
+      "latencyMs": 1118.3,
       "quadDetected": false,
       "recognizedText": "- e Teels 04/12/2026 Bette N Gleves Diseeunt -44 Salee Tax 082 Ameunt Due 13.30",
       "predictedFields": {
@@ -2386,7 +2377,7 @@
       "condition": "shadow",
       "charEdits": 31,
       "chars": 93,
-      "wordEdits": 11,
+      "wordEdits": 12,
       "words": 15,
       "fields": {
         "merchant": {
@@ -2404,7 +2395,7 @@
         "tax": {
           "exact": false,
           "tp": false,
-          "fp": true,
+          "fp": false,
           "fn": true
         },
         "discount": {
@@ -2426,23 +2417,23 @@
           "fn": true
         }
       },
-      "latencyMs": 1472.5,
+      "latencyMs": 1275.6,
       "quadDetected": true,
-      "recognizedText": "Teele 04/12/2024 el 1 Gleves Dlsceunt -0.09 Sales Tax 0.02 Ameunt Due 13.20",
+      "recognizedText": "- Teele 04/12/2038 Belte Gleves 6.83 leeunt -08 Salee Tax 082 Ameunt Due 13.30",
       "predictedFields": {
-        "merchant": "Teele",
-        "date": "2024-04-12",
-        "tax": 2,
+        "merchant": "- Teele",
+        "date": "2038-04-12",
+        "tax": null,
         "discount": null,
         "total": null,
         "items": [
           {
-            "name": "Dlsceunt",
-            "amount": -9
+            "name": "Gleves",
+            "amount": 683
           },
           {
             "name": "Ameunt Due",
-            "amount": 1320
+            "amount": 1330
           }
         ]
       },
@@ -2453,7 +2444,7 @@
       "split": "evaluation",
       "template": "hardware",
       "condition": "blur",
-      "charEdits": 67,
+      "charEdits": 68,
       "chars": 78,
       "wordEdits": 13,
       "words": 13,
@@ -2495,9 +2486,9 @@
           "fn": true
         }
       },
-      "latencyMs": 1203.0,
+      "latencyMs": 1240.3,
       "quadDetected": false,
-      "recognizedText": "- - - - - - - - - - - -",
+      "recognizedText": "- - . - - - - - - -",
       "predictedFields": {
         "merchant": null,
         "date": null,
@@ -2555,7 +2546,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1192.7,
+      "latencyMs": 1102.9,
       "quadDetected": false,
       "recognizedText": "- - - - - - - - - - - -",
       "predictedFields": {
@@ -2615,7 +2606,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1108.1,
+      "latencyMs": 1083.7,
       "quadDetected": false,
       "recognizedText": "Page Corner 8026- -08-10 Notebook 4.49 Penoll 7.83 Tax 0.84 Total 1296",
       "predictedFields": {
@@ -2642,9 +2633,9 @@
       "split": "evaluation",
       "template": "bookshop",
       "condition": "small-type",
-      "charEdits": 24,
+      "charEdits": 10,
       "chars": 69,
-      "wordEdits": 7,
+      "wordEdits": 6,
       "words": 11,
       "fields": {
         "merchant": {
@@ -2656,13 +2647,13 @@
         "date": {
           "exact": false,
           "tp": false,
-          "fp": true,
+          "fp": false,
           "fn": true
         },
         "tax": {
           "exact": false,
           "tp": false,
-          "fp": false,
+          "fp": true,
           "fn": true
         },
         "discount": {
@@ -2680,20 +2671,29 @@
         "items": {
           "exact": false,
           "tp": false,
-          "fp": false,
+          "fp": true,
           "fn": true
         }
       },
-      "latencyMs": 1189.9,
+      "latencyMs": 1246.1,
       "quadDetected": false,
-      "recognizedText": "Page Corner 2028-08-10 4.49 Notebook 7.23 Penoil 0.84 Tax 12.36 Total",
+      "recognizedText": "Page Corner 8026- -08-10 Notebook 4.49 Penoll 7.83 Tax 0.84 Total 1296",
       "predictedFields": {
         "merchant": "Page Corner",
-        "date": "2028-08-10",
-        "tax": null,
+        "date": null,
+        "tax": 84,
         "discount": null,
         "total": null,
-        "items": []
+        "items": [
+          {
+            "name": "Notebook",
+            "amount": 449
+          },
+          {
+            "name": "Penoll",
+            "amount": 783
+          }
+        ]
       },
       "method": "corrected"
     },
@@ -2744,7 +2744,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1155.4,
+      "latencyMs": 1309.3,
       "quadDetected": true,
       "recognizedText": "Page Corner 2026-06-11 Notebook 5.62 Pencil 7.34 Tax 0.73 Total 13.69",
       "predictedFields": {
@@ -2813,7 +2813,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1148.4,
+      "latencyMs": 1079.1,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-11 Notebook 5.62 Pencil 7.34 Tax 0.73 Total 13.69",
       "predictedFields": {
@@ -2882,7 +2882,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1245.3,
+      "latencyMs": 1137.6,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-12 Notebook 6.75 Pencil 7.45 Discount -1.02 Tax 0.82 Total 14.00",
       "predictedFields": {
@@ -2909,7 +2909,7 @@
       "split": "evaluation",
       "template": "bookshop",
       "condition": "crumple",
-      "charEdits": 2,
+      "charEdits": 1,
       "chars": 84,
       "wordEdits": 1,
       "words": 13,
@@ -2927,10 +2927,10 @@
           "fn": true
         },
         "tax": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "discount": {
           "exact": true,
@@ -2939,10 +2939,10 @@
           "fn": false
         },
         "total": {
-          "exact": true,
-          "tp": true,
+          "exact": false,
+          "tp": false,
           "fp": false,
-          "fn": false
+          "fn": true
         },
         "items": {
           "exact": true,
@@ -2951,15 +2951,15 @@
           "fn": false
         }
       },
-      "latencyMs": 1177.1,
-      "quadDetected": true,
-      "recognizedText": "Page Corner 2028-08-12 Notebook 6.75 Pencil 7.45 Discount -1.02 Tax 0.82 Total 14.00",
+      "latencyMs": 1277.2,
+      "quadDetected": false,
+      "recognizedText": "Page Corner 2028-06-12 Notebook 6.75 Pencil 7.45 Discount -1.02 Tax 0.82 Total 14.00",
       "predictedFields": {
         "merchant": "Page Corner",
-        "date": "2028-08-12",
-        "tax": 82,
+        "date": "2028-06-12",
+        "tax": null,
         "discount": 102,
-        "total": 1400,
+        "total": null,
         "items": [
           {
             "name": "Notebook",
@@ -2978,9 +2978,9 @@
       "split": "evaluation",
       "template": "bookshop",
       "condition": "shadow",
-      "charEdits": 2,
+      "charEdits": 0,
       "chars": 69,
-      "wordEdits": 1,
+      "wordEdits": 0,
       "words": 11,
       "fields": {
         "merchant": {
@@ -2990,10 +2990,10 @@
           "fn": false
         },
         "date": {
-          "exact": false,
-          "tp": false,
-          "fp": true,
-          "fn": true
+          "exact": true,
+          "tp": true,
+          "fp": false,
+          "fn": false
         },
         "tax": {
           "exact": true,
@@ -3020,12 +3020,12 @@
           "fn": false
         }
       },
-      "latencyMs": 1247.0,
+      "latencyMs": 1197.6,
       "quadDetected": true,
-      "recognizedText": "Page Corner 2028-08-13 Notebook 7.88 Pencil 7.56 Tax 0.91 Total 16.35",
+      "recognizedText": "Page Corner 2026-06-13 Notebook 7.88 Pencil 7.56 Tax 0.91 Total 16.35",
       "predictedFields": {
         "merchant": "Page Corner",
-        "date": "2028-08-13",
+        "date": "2026-06-13",
         "tax": 91,
         "discount": null,
         "total": 1635,
@@ -3089,7 +3089,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1144.2,
+      "latencyMs": 1072.0,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-13 Notebook 7.88 Pencil 7.56 Tax 0.91 Total 16.35",
       "predictedFields": {
@@ -3158,7 +3158,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1267.0,
+      "latencyMs": 1074.6,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 10.06.2026 Kuchen 4,80 Kaffee 7,85 MwSt 0,64 Summe 13,29",
       "predictedFields": {
@@ -3227,7 +3227,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1265.2,
+      "latencyMs": 1115.0,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 10.06.2026 Kuchen 4,80 Kaffee 7,85 MwSt 0,64 Summe 13,29",
       "predictedFields": {
@@ -3296,8 +3296,8 @@
           "fn": false
         }
       },
-      "latencyMs": 1137.5,
-      "quadDetected": true,
+      "latencyMs": 1162.6,
+      "quadDetected": false,
       "recognizedText": "Morgen Backerel 11.06.2026 Kuchen 5,93 Kaffee 7,96 MwSt 0,73 Summe 14,62",
       "predictedFields": {
         "merchant": "Morgen Backerel",
@@ -3365,7 +3365,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1065.0,
+      "latencyMs": 1097.0,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 11.06.2026 Kuchen 5,93 Kaffee 7,96 MwSt 0,73 Summe 14,62",
       "predictedFields": {
@@ -3434,7 +3434,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1204.7,
+      "latencyMs": 1094.0,
       "quadDetected": false,
       "recognizedText": "Morgen Bockerel 12.06.2026 Kuchen 7,06 Keffee 8,07 Rebett -1,15 Ms 0.82 Summe 14,80",
       "predictedFields": {
@@ -3465,7 +3465,7 @@
       "split": "evaluation",
       "template": "bakery",
       "condition": "blur",
-      "charEdits": 7,
+      "charEdits": 9,
       "chars": 85,
       "wordEdits": 4,
       "words": 13,
@@ -3495,10 +3495,10 @@
           "fn": true
         },
         "total": {
-          "exact": false,
-          "tp": false,
+          "exact": true,
+          "tp": true,
           "fp": false,
-          "fn": true
+          "fn": false
         },
         "items": {
           "exact": false,
@@ -3507,15 +3507,15 @@
           "fn": true
         }
       },
-      "latencyMs": 1435.7,
-      "quadDetected": false,
-      "recognizedText": "Morgen Bockerel 12.06.2026 Kuchen 7,06 Keffee 8,07 Robett -1,15 WSt 0,82 Summe 14,80",
+      "latencyMs": 1242.5,
+      "quadDetected": true,
+      "recognizedText": "Morgen Bockerel 12.06.2026 Kuchen 7,06 Keffee 8,07 Robet -1,15 Wst 0,82 Summe 14,80",
       "predictedFields": {
         "merchant": "Morgen Bockerel",
         "date": "2026-06-12",
         "tax": null,
         "discount": null,
-        "total": null,
+        "total": 1480,
         "items": [
           {
             "name": "Kuchen",
@@ -3526,11 +3526,11 @@
             "amount": 807
           },
           {
-            "name": "Robett",
+            "name": "Robet",
             "amount": -115
           },
           {
-            "name": "WSt",
+            "name": "Wst",
             "amount": 82
           }
         ]
@@ -3584,7 +3584,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1284.0,
+      "latencyMs": 1281.4,
       "quadDetected": true,
       "recognizedText": "Morgen Backerel 13.06.2026 Kuchen 8,19 Kaffee 8,18 MwSt 0,91 Summe 17,28",
       "predictedFields": {
@@ -3653,7 +3653,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1252.0,
+      "latencyMs": 1139.7,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 13.06.2026 Kuchen 8,19 Kaffee 8,18 MwSt 0,91 Summe 17,28",
       "predictedFields": {

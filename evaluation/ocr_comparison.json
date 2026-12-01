@@ -68,26 +68,6 @@
     },
     {
       "engine": "doctr",
-      "version": "python-doctr 1.2.0 / fast_tiny + crnn_mobilenet_v3_small",
-      "mode": "corrected",
-      "receipts": 100,
-      "failures": 0,
-      "cer": 0.0918,
-      "wer": 0.2056,
-      "totalAccuracy": 0.6,
-      "taxExact": 0.4634,
-      "discountExact": 0.2222,
-      "itemF1": 0.4103,
-      "warmP50Ms": 1224.4,
-      "warmP95Ms": 1846.9,
-      "warmupMs": 7525.2,
-      "coldTotalMs": 8518.3,
-      "warmSingleMs": 971.7,
-      "rssMiB": 740.2,
-      "peakMiB": 859.1
-    },
-    {
-      "engine": "doctr",
       "version": "python-doctr 1.2.0 / db_resnet50 + crnn_vgg16_bn",
       "mode": "raw",
       "receipts": 100,
@@ -165,6 +145,26 @@
       "warmSingleMs": 3812.5,
       "rssMiB": 315.8,
       "peakMiB": 408.2
+    },
+    {
+      "engine": "doctr",
+      "version": "python-doctr 1.2.0 / fast_tiny + crnn_mobilenet_v3_small",
+      "mode": "corrected",
+      "receipts": 100,
+      "failures": 0,
+      "cer": 0.0592,
+      "wer": 0.1747,
+      "totalAccuracy": 0.6316,
+      "taxExact": 0.5366,
+      "discountExact": 0.2222,
+      "itemF1": 0.514,
+      "warmP50Ms": 815.2,
+      "warmP95Ms": 871.6,
+      "warmupMs": 3784.5,
+      "coldTotalMs": 4617.1,
+      "warmSingleMs": 787.4,
+      "rssMiB": 753.4,
+      "peakMiB": 866.4
     }
   ]
 }

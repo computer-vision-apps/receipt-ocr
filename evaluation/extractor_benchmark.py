@@ -58,18 +58,42 @@ def score_extractor(
 
         t0 = perf_counter()
         failure = None
-        try:
-            prop = extractor.extract(tokens, fixture["locale"], image=image)
-        except Exception as exc:  # noqa: BLE001
-            prop = {
-                "values": {"merchant": None, "date": None, "tax": None, "discount": None, "total": None, "items": []},
-                "sources": {},
-                "warnings": ["extractor_failed"],
-                "differenceMinor": None,
-                "extractor": {"name": getattr(extractor, "name", "unknown"), "latencyMs": 0.0},
-            }
-            failure = str(exc)
-        ext_ms = round((perf_counter() - t0) * 1000, 1)
+        cached_donut = getattr(extractor, "_eval_image_cache", None)
+        if isinstance(cached_donut, dict) and fid in cached_donut:
+            raw_prop, ext_ms, failure = cached_donut[fid]
+            if failure is not None:
+                prop = raw_prop
+            else:
+                from backend.extractors.base import reconcile_provenance
+
+                prop = reconcile_provenance(
+                    raw_prop["values"],
+                    tokens,
+                    fixture["locale"],
+                    meta=raw_prop.get("extractor"),
+                )
+        else:
+            try:
+                prop = extractor.extract(tokens, fixture["locale"], image=image)
+            except Exception as exc:  # noqa: BLE001
+                prop = {
+                    "values": {
+                        "merchant": None,
+                        "date": None,
+                        "tax": None,
+                        "discount": None,
+                        "total": None,
+                        "items": [],
+                    },
+                    "sources": {},
+                    "warnings": ["extractor_failed"],
+                    "differenceMinor": None,
+                    "extractor": {"name": getattr(extractor, "name", "unknown"), "latencyMs": 0.0},
+                }
+                failure = str(exc)
+            ext_ms = round((perf_counter() - t0) * 1000, 1)
+            if isinstance(cached_donut, dict):
+                cached_donut[fid] = (prop, ext_ms, failure)
 
         pred = prop["values"]
         truth = fixture["fields"]
@@ -167,6 +191,7 @@ def main() -> None:
     parser.add_argument("--extractors", nargs="+", default=["deterministic", "donut"])
     parser.add_argument("--ollama-model", default="gemma4:latest")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--merge", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "evaluation" / "extractor_comparison.json")
     parser.add_argument("--rows-output", type=Path, default=ROOT / ".local" / "extractor_rows.json")
     args = parser.parse_args()
@@ -179,10 +204,29 @@ def main() -> None:
 
     summaries: list[dict[str, Any]] = []
     all_rows: dict[str, list[dict[str, Any]]] = {}
+    if args.merge and args.output.is_file():
+        summaries = list(json.loads(args.output.read_text(encoding="utf-8")).get("results", []))
+    if args.merge and args.rows_output.is_file():
+        all_rows = dict(json.loads(args.rows_output.read_text(encoding="utf-8")))
 
-    shared_donut = DonutExtractor() if "donut" in args.extractors else None
+    def _upsert(summary: dict[str, Any], key: str, rows: list[dict[str, Any]]) -> None:
+        nonlocal summaries
+        summaries = [
+            s
+            for s in summaries
+            if not (
+                s["ocr"] == summary["ocr"]
+                and s["mode"] == summary["mode"]
+                and s["extractor"] == summary["extractor"]
+            )
+        ]
+        summaries.append(summary)
+        all_rows[key] = rows
+
+    shared_donut: Any = DonutExtractor() if "donut" in args.extractors else None
     if shared_donut is not None:
-        # Donut is OCR-free on image; evaluate once without OCR tokens, plus once grounded on each requested OCR spec.
+        shared_donut._eval_image_cache = {}
+        # Donut is OCR-free on image; evaluate once on the images and reuse its parsed tree for OCR provenance checks.
         summary, rows = score_extractor(
             shared_donut,
             fixtures,
@@ -193,8 +237,7 @@ def main() -> None:
             needs_image=True,
             limit=args.limit,
         )
-        summaries.append(summary)
-        all_rows["none/raw/donut"] = rows
+        _upsert(summary, "none/raw/donut", rows)
         print(json.dumps(summary), flush=True)
 
     for spec in args.ocr_specs:
@@ -211,9 +254,9 @@ def main() -> None:
             elif ext_name == "donut":
                 assert shared_donut is not None
                 ext = shared_donut
-                needs_img = True
+                needs_img = False
             elif ext_name == "llm":
-                ext = LlmExtractor(provider="ollama", model=args.ollama_model, use_vision=False, timeout=45.0)
+                ext = LlmExtractor(provider="ollama", model=args.ollama_model, use_vision=False, timeout=60.0)
                 needs_img = False
             elif ext_name == "vlm":
                 ext = LlmExtractor(provider="ollama", model=args.ollama_model, use_vision=True, timeout=60.0)
@@ -230,8 +273,7 @@ def main() -> None:
                 needs_image=needs_img,
                 limit=args.limit,
             )
-            summaries.append(summary)
-            all_rows[f"{ocr_name}/{mode}/{ext_name}"] = rows
+            _upsert(summary, f"{ocr_name}/{mode}/{ext_name}", rows)
             print(json.dumps(summary), flush=True)
 
     payload = {
