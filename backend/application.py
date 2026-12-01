@@ -13,11 +13,11 @@ import numpy as np
 
 from backend.domain import mask, redact_tokens
 from backend.extractors import ExtractorError, default_extractors
+from backend.geometry import VERSION as GEOMETRY_VERSION
 from backend.pipeline import PipelineError
 
 PREVIEW_TTL = 15 * 60
 PREVIEW_SLOTS = 3
-GEOMETRY_VERSION = "quad-deskew-clean-v1"
 LOGGER = logging.getLogger("receipt")
 
 
@@ -91,6 +91,41 @@ class Receipts:
             self.store.fail(document_id, "processing_failed")
         finally:
             self.admission.release()
+
+    async def reprocess(self, document_id, locale, corners, extractor_name="deterministic"):
+        original_png = self.page(document_id, 0, "original")
+        if original_png is None:
+            raise ExtractorError("preview_unavailable")
+        result = await self.pipeline.run(original_png, corners=corners)
+        tokens = redact_tokens(result["tokens"])
+        meta, images = [], []
+        for page in result["pages"]:
+            meta.append({"originalSize": page["original"]["size"], "ocrSize": page["corrected"]["size"],
+                         "originalToOcr": page["originalToOcr"], "geometry": page["geometry"]})
+            images.append({key: base64.b64decode(page[key]["data"]) for key in ("original", "corrected")})
+        name = extractor_name if self.supports(extractor_name) else "deterministic"
+        extractor = self.extractors[name]
+        page_image = None
+        if images and name in {"donut", "llm"}:
+            arr = np.frombuffer(images[0]["original"], dtype=np.uint8)
+            page_image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        fields = await asyncio.to_thread(extractor.extract, tokens, locale, image=page_image)
+        if not self.store.reprocess(
+            document_id,
+            meta,
+            tokens,
+            fields,
+            result["latencyMs"],
+            GEOMETRY_VERSION,
+            engine_version=result.get("ocrEngine"),
+        ):
+            raise ExtractorError("not_found")
+        existing = self.previews.get(document_id)
+        if existing and len(existing[1]) > 1:
+            images = existing[1]
+            images[0] = {key: base64.b64decode(result["pages"][0][key]["data"]) for key in ("original", "corrected")}
+        self.sweep_previews()
+        self.previews[document_id] = (monotonic() + PREVIEW_TTL, images)
 
 
 def export_data(document):

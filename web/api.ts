@@ -49,10 +49,18 @@ export interface Summary {
   errorCode: string | null;
 }
 
+export type Corner = [number, number];
+
 export interface Page {
   originalSize: [number, number];
   ocrSize: [number, number];
   originalToOcr: number[][];
+  geometry?: {
+    quadDetected?: boolean;
+    quadSource?: string;
+    quad?: Corner[] | null;
+    deskewDegrees?: number;
+  };
 }
 
 export interface Receipt extends Summary {

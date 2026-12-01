@@ -12,8 +12,8 @@ SAMPLE = ROOT / "evaluation" / "images" / "grocer-01.jpg"
 
 
 class AcceptancePipeline(Pipeline):
-    async def run(self, raw, *, corrected=True):
-        result = await super().run(raw, corrected=corrected)
+    async def run(self, raw, *, corrected=True, corners=None):
+        result = await super().run(raw, corrected=corrected, corners=corners)
         if raw == SAMPLE.read_bytes():
             matched = [token for token in result["tokens"] if token["text"] == "8.64"]
             if len(matched) != 1:

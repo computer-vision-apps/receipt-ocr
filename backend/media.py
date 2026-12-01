@@ -90,14 +90,17 @@ def encoded_image(image):
     return {"data": base64.b64encode(data).decode("ascii"), "size": list(image.shape[:2][::-1])}
 
 
-def prepare(raw, corrected=True):
+def prepare(raw, corrected=True, corners=None):
     cv2.setNumThreads(1)
     result = []
-    for original in decode(raw):
+    for index, original in enumerate(decode(raw)):
         if max(original.shape[:2]) > PREVIEW_SIDE:
             scale = PREVIEW_SIDE / max(original.shape[:2])
             original = cv2.resize(original, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        image, transform, metrics = preprocess(original) if corrected else (original, np.eye(3), {})
+        page_corners = corners if index == 0 else None
+        image, transform, metrics = (
+            preprocess(original, corners=page_corners) if corrected else (original, np.eye(3), {})
+        )
         original_image = encoded_image(original)
         result.append({"original": original_image,
                        "corrected": encoded_image(image) if corrected else original_image,
@@ -107,10 +110,16 @@ def prepare(raw, corrected=True):
 
 def main():
     try:
+        corners = None
+        if "--corners" in sys.argv:
+            idx = sys.argv.index("--corners")
+            if idx + 1 >= len(sys.argv):
+                raise MediaError("invalid_corners")
+            corners = json.loads(sys.argv[idx + 1])
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
-        response = {"pages": prepare(raw, corrected="--raw" not in sys.argv)}
-    except MediaError as exc:
-        response = {"error": str(exc)}
+        response = {"pages": prepare(raw, corrected="--raw" not in sys.argv, corners=corners)}
+    except (MediaError, json.JSONDecodeError, ValueError) as exc:
+        response = {"error": str(exc) if isinstance(exc, MediaError) else "invalid_corners"}
     sys.stdout.buffer.write(json.dumps(response, separators=(",", ":")).encode("utf-8"))
 
 

@@ -117,6 +117,21 @@ class Store:
             db.execute("UPDATE documents SET status='failed', error_code=? "
                        "WHERE id=? AND owner='local' AND status='processing'", (code, document_id))
 
+    def reprocess(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None):
+        with self.connect() as db:
+            updated = db.execute("UPDATE documents SET status='needs_review' "
+                                 "WHERE id=? AND owner='local' AND status IN ('needs_review', 'confirmed') "
+                                 "AND expires_at > ?",
+                                 (document_id, int(time())))
+            if updated.rowcount != 1:
+                return False
+            db.execute("UPDATE ocr_runs SET engine_version=?, preprocessing_version=?, latency_ms=?, pages=?, tokens=? "
+                       "WHERE document_id=?",
+                       (engine_version or OCR_VERSION, geometry_version, latency,
+                        json_text(pages), json_text(tokens), document_id))
+            db.execute("UPDATE extracted_fields SET proposal=? WHERE document_id=?", (json_text(fields), document_id))
+        return True
+
     def list(self):
         with self.connect() as db:
             rows = db.execute("""
@@ -155,7 +170,7 @@ class Store:
                 result.update(proposal=json.loads(row["proposal"]), tokens=json.loads(row["tokens"]),
                               pages=json.loads(row["pages"]), run={"engine": row["engine_version"],
                               "preprocessing": row["preprocessing_version"], "latencyMs": row["latency_ms"]})
-            if row["values_json"]:
+            if row["values_json"] and row["status"] == "confirmed":
                 result.update(
                     review={
                         "values": json.loads(row["values_json"]),

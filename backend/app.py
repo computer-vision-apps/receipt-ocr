@@ -1,6 +1,7 @@
 """Local FastAPI application and the bounded receipt HTTP contract."""
 
 import asyncio
+import math
 import os
 import re
 from contextlib import asynccontextmanager, suppress
@@ -15,10 +16,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from backend.application import Receipts, export_csv, export_data
+from backend.application import ExtractorError, Receipts, export_csv, export_data
 from backend.domain import LOCALES, MAX_ITEMS, normalize_review
 from backend.extractors import EXTRACTORS, ExtractorName, available_extractors
-from backend.pipeline import ROOT, Pipeline
+from backend.geometry import order_quad
+from backend.pipeline import ROOT, Pipeline, PipelineError
 from backend.store import Store, StoreError
 
 MAX_UPLOAD = 8 * 1024 * 1024
@@ -46,6 +48,14 @@ class Review(BaseModel):
     items: Annotated[list[ItemEdit], Field(max_length=MAX_ITEMS)]
     confirmed: Annotated[bool, Field(strict=True)]
     acceptDiscrepancy: Annotated[bool, Field(strict=True)] = False
+
+
+class CornersUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    corners: Annotated[
+        list[Annotated[list[float], Field(min_length=2, max_length=2)]],
+        Field(min_length=4, max_length=4),
+    ]
 
 
 async def read_bounded(request, limit, code):
@@ -212,6 +222,35 @@ def register_routes(app, service):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         store.review(ident, edits.version, values, delta, edits.acceptDiscrepancy)
+        return await get(document_id)
+
+    @app.post(API + "/{document_id}/corners")
+    async def corners(document_id: UUID, request: Request):
+        ident = str(document_id)
+        existing = store.get(ident)
+        if existing["status"] not in {"needs_review", "confirmed"}:
+            raise HTTPException(409, "not_reviewable")
+        raw = await read_bounded(request, MAX_REVIEW, "invalid_corners")
+        try:
+            payload = CornersUpdate.model_validate_json(raw)
+        except ValidationError:
+            raise HTTPException(422, "invalid_corners") from None
+        pts = payload.corners
+        if not all(math.isfinite(x) and math.isfinite(y) for x, y in pts) or order_quad(pts) is None:
+            raise HTTPException(422, "invalid_corners")
+        if service.admission.locked():
+            raise HTTPException(429, "busy", headers={"Retry-After": "2"})
+        await service.admission.acquire()
+        try:
+            ext_name = existing.get("proposal", {}).get("extractor", {}).get("name", "deterministic")
+            await service.reprocess(ident, existing["locale"], pts, ext_name)
+        except ExtractorError as exc:
+            code = str(exc)
+            raise HTTPException(409 if code == "preview_unavailable" else 422, code) from None
+        except PipelineError as exc:
+            raise HTTPException(422, str(exc)) from None
+        finally:
+            service.admission.release()
         return await get(document_id)
 
     @app.get(API + "/{document_id}/export")

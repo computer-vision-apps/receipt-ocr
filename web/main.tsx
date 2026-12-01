@@ -22,8 +22,10 @@ function App() {
   const [selected, setSelected] = useState<Token>();
   const [dirty, setDirty] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [reviewKey, setReviewKey] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
 
   function updateSummary(item: Summary) {
     setHistory(previous => [item, ...previous.filter(other => other.documentId !== item.documentId)]);
@@ -94,6 +96,7 @@ function App() {
       open(result.documentId);
       setFile(undefined);
       if (fileInput.current) fileInput.current.value = '';
+      if (cameraInput.current) cameraInput.current.value = '';
       heading.current?.focus();
     } catch (failure) {
       setError((failure as Error).message);
@@ -146,6 +149,11 @@ function App() {
                 <label htmlFor="receipt-file">{t('choose')}</label>
                 <input ref={fileInput} id="receipt-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf"
                   aria-describedby="formats" onChange={event => setFile(event.target.files?.[0])} />
+                <input ref={cameraInput} id="receipt-camera" type="file" accept="image/*" capture="environment"
+                  className="visually-hidden" aria-label={t('camera')}
+                  onChange={event => setFile(event.target.files?.[0])} />
+                <button type="button" className="secondary" onClick={() => cameraInput.current?.click()}>{t('camera')}</button>
+                {file && <p className="helper">{t('selectedFile', { name: file.name })}</p>}
                 <p id="formats" className="helper">{t('formats')}</p>
                 <label htmlFor="locale">{t('locale')}</label>
                 <select id="locale" value={locale} onChange={event => setLocale(event.target.value as Locale)}>
@@ -199,8 +207,13 @@ function App() {
               onClick={() => void remove(receipt.documentId)}>{t('delete')}</button>
           </section>}
           {receipt?.proposal && <div className="review-layout">
-            <Preview key={receipt.documentId} receipt={receipt} selected={selected} select={setSelected} />
-            <Review key={`${receipt.documentId}-${receipt.version}-${refresh}`} receipt={receipt} locked={busy}
+            <Preview key={`${receipt.documentId}-${reviewKey}`} receipt={receipt}
+              locked={busy || dirty} selected={selected} select={setSelected}
+              reprocessed={item => {
+                setReceipt(item); updateSummary(item); setDirty(false); setSelected(undefined);
+                setReviewKey(v => v + 1); setAnnouncement(t('reprocessed'));
+              }} />
+            <Review key={`${receipt.documentId}-${receipt.version}-${refresh}-${reviewKey}`} receipt={receipt} locked={busy}
               select={setSelected} chosen={selected} dirtyChanged={setDirty} reload={() => open(active)}
               saved={item => {
                 setReceipt(item); updateSummary(item); setDirty(false); setSelected(undefined); setAnnouncement(t('saved'));

@@ -159,6 +159,8 @@ try {
   assert.equal((await fetch(documentURL + '/export')).status, 404);
 
   await page.getByLabel('Choose a receipt').setInputFiles('evaluation/images/kiosk-01.jpg');
+  const camAccept = await page.locator('input#receipt-camera').getAttribute('capture');
+  assert.equal(camAccept, 'environment');
   await page.getByLabel('Receipt format').selectOption('de-DE');
   await page.getByRole('button', { name: 'Import receipt', exact: true }).click();
   await total.waitFor();
@@ -166,6 +168,17 @@ try {
   const commaFixture = manifest.fixtures.find(fixture => fixture.id === 'kiosk-01');
   assert.equal(await total.inputValue(), new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2 })
     .format(commaFixture.fields.total / 100));
+  await page.getByRole('button', { name: 'Adjust corners' }).click();
+  const tlCorner = page.getByRole('button', { name: /^Top-left corner/ });
+  await tlCorner.waitFor();
+  await axe(page);
+  await tlCorner.focus();
+  await page.keyboard.press('ArrowRight');
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/corners') && response.status() === 200),
+    page.getByRole('button', { name: 'Apply corners and re-read' }).click(),
+  ]);
+  await total.waitFor();
   await confirmed.check();
   await save.click();
   await page.getByText('Saved review v1').waitFor();

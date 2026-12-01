@@ -19,12 +19,12 @@ WRITE_HEADERS = {"X-Receipt-Client": "1"}
 
 
 class StubPipeline:
-    async def run(self, raw: bytes, *, corrected: bool = True):
+    async def run(self, raw: bytes, *, corrected: bool = True, corners=None):
         if raw == b"%PDF-corrupt":
             from backend.pipeline import PipelineError
 
             raise PipelineError("corrupt_input")
-        pages = prepare(raw, corrected=corrected)
+        pages = prepare(raw, corrected=corrected, corners=corners)
         tokens = [
             {
                 "id": "p0t0",
@@ -303,4 +303,23 @@ def test_capabilities_and_extractor_routing():
             assert proposal["sources"]["merchant"]["unsupported"] is True
             assert proposal["sources"]["total"]["unsupported"] is True
             assert proposal["sources"]["tax"]["unsupported"] is False
+
+            # Manual corner adjustment & validation
+            bad_corners = client.post(
+                f"/api/v1/documents/{doc_id}/corners",
+                headers=WRITE_HEADERS,
+                json={"corners": [[0, 0], [0, 0], [100, 100], [10, 10]]},
+            )
+            assert bad_corners.status_code == 422
+
+            good_corners = client.post(
+                f"/api/v1/documents/{doc_id}/corners",
+                headers=WRITE_HEADERS,
+                json={"corners": [[15, 15], [385, 15], [385, 385], [15, 385]]},
+            )
+            assert good_corners.status_code == 200
+            reprocessed = good_corners.json()
+            assert reprocessed["pages"][0]["geometry"]["quadSource"] == "manual"
+            assert reprocessed["pages"][0]["geometry"]["quadDetected"] is True
+
 
