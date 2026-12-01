@@ -31,8 +31,9 @@ def iso_time(timestamp):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, *, retention_seconds=RETENTION_SECONDS):
         self.path = path
+        self.retention_seconds = max(60, int(retention_seconds))
 
     @contextmanager
     def connect(self):
@@ -96,7 +97,7 @@ class Store:
                 raise StoreError("storage_limit")
             db.execute("INSERT INTO documents(id, owner, source_hash, locale, status, created_at, expires_at) "
                        "VALUES (?, 'local', ?, ?, 'processing', ?, ?)",
-                       (document_id, hashlib.sha256(raw).hexdigest(), locale, now, now + RETENTION_SECONDS))
+                       (document_id, hashlib.sha256(raw).hexdigest(), locale, now, now + self.retention_seconds))
         return document_id
 
     def finish(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None):
@@ -212,3 +213,7 @@ class Store:
             result = db.execute("DELETE FROM documents WHERE id=? AND owner='local'", (document_id,))
             if not result.rowcount:
                 raise StoreError("not_found")
+
+    def clear(self):
+        with self.connect() as db:
+            db.execute("DELETE FROM documents WHERE owner='local'")

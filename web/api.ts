@@ -8,7 +8,9 @@ export type View = 'original' | 'corrected';
 export interface Capabilities {
   extractors: { id: ExtractorName; available: boolean; requiresOptIn: boolean }[];
   llmEnabled: boolean;
-  mode: string;
+  mode: 'local' | 'demo';
+  demoTtlSeconds?: number | null;
+  demoSamples?: { id: string; locale: Locale }[];
   locales: Locale[];
 }
 

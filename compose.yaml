@@ -1,0 +1,32 @@
+services:
+  receipt-desk:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8050:8050"
+    environment:
+      RECEIPT_MODE: demo
+      RECEIPT_HOST: 0.0.0.0
+      RECEIPT_PORT: "8050"
+      RECEIPT_DEMO_TTL_SECONDS: "1800"
+      RECEIPT_DEMO_RATE_LIMIT: "8"
+      RECEIPT_DEMO_RATE_WINDOW: "60"
+      RECEIPT_JOB_CPU_SECONDS: "20"
+      # Enable only when placing Caddy/Nginx TLS reverse proxy in front of port 8050:
+      RECEIPT_TRUST_PROXY: "0"
+    volumes:
+      - receipt_state:/app/.local
+      - receipt_models:/app/.cache
+    cpus: 2.0
+    mem_limit: 2g
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  receipt_state:
+  receipt_models:

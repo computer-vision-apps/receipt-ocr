@@ -186,6 +186,16 @@ try {
   await page.getByRole('button', { name: 'Delete receipt permanently' }).click();
   await page.getByText('Ready to review a receipt?').waitFor();
 
+  await Promise.all([
+    page.waitForResponse(response => response.url().includes(documents) && response.request().method() === 'POST'),
+    page.getByRole('button', { name: 'Load CORD sample' }).click(),
+  ]);
+  await total.waitFor();
+  assert.equal(await total.inputValue(), '23000');
+  await page.getByRole('button', { name: 'Delete receipt', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete receipt permanently' }).click();
+  await page.getByText('Ready to review a receipt?').waitFor();
+
   const refused = await fetch(url + documents, { method: 'POST', headers: writeHeaders, body: Buffer.alloc(8_388_609) });
   assert.equal(refused.status, 413);
   async function* oversizedStream() {

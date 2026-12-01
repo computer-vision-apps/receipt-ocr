@@ -55,6 +55,9 @@
   .brand-mark i:last-child { width: 65%; }
   .local { margin-inline-start: auto; display: flex; align-items: center; gap: 7px; color: #ebe2fb; font-size: .82rem; }
   .local > span { width: 8px; height: 8px; border-radius: 50%; background: #a8e4c2; }
+  .local > span.demo-dot { background: #f2c36b; }
+  .demo-banner { margin-block-end: 20px; }
+  .real-samples { display: grid; gap: 6px; padding-block-start: 10px; border-block-start: 1px dashed var(--edge); margin-block-start: 6px; }
   main { padding-block: 36px 48px; }
   .intro { margin-block-end: 28px; }
   .intro h1 { font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.12; letter-spacing: -.055em; }

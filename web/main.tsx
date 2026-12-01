@@ -14,6 +14,7 @@ function App() {
   const [active, setActive] = useState('');
   const [locale, setLocale] = useState<Locale>('en-US');
   const [extractor, setExtractor] = useState<ExtractorName>('deterministic');
+  const [sampleId, setSampleId] = useState('cord-cafe-02');
   const [capabilities, setCapabilities] = useState<Capabilities>();
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
@@ -71,15 +72,15 @@ function App() {
     setActive(id);
   }
 
-  async function importReceipt(sample: boolean) {
+  async function importReceipt(preset?: { url: string; locale: Locale }) {
     setError('');
     setAnnouncement('');
     setBusy(true);
     try {
       let body: Blob | undefined = file;
-      if (sample) {
+      if (preset) {
         try {
-          const response = await fetch('/samples/receipt.jpg');
+          const response = await fetch(preset.url);
           if (!response.ok) throw new Error();
           body = await response.blob();
         } catch {
@@ -88,8 +89,8 @@ function App() {
       }
       if (!body || !body.size) throw new Error('empty_input');
       if (body.size > MAX_BYTES) throw new Error('upload_limit');
-      const format = sample ? 'en-US' : locale;
-      if (sample) setLocale(format);
+      const format = preset ? preset.locale : locale;
+      if (preset) setLocale(format);
       const result = await api<{ documentId: string }>(`${documents}?locale=${format}&extractor=${extractor}`, {
         method: 'POST', headers: { ...writeHeaders, 'Content-Type': 'application/octet-stream' }, body,
       });
@@ -97,6 +98,22 @@ function App() {
       setFile(undefined);
       if (fileInput.current) fileInput.current.value = '';
       if (cameraInput.current) cameraInput.current.value = '';
+      heading.current?.focus();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearDemoSession() {
+    setBusy(true);
+    setError('');
+    try {
+      await api<void>('/api/v1/session', { method: 'DELETE', headers: writeHeaders });
+      setHistory([]);
+      open('');
+      setAnnouncement(t('sessionCleared'));
       heading.current?.focus();
     } catch (failure) {
       setError((failure as Error).message);
@@ -122,9 +139,10 @@ function App() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void importReceipt(false);
+    void importReceipt();
   }
 
+  const demoMode = capabilities?.mode === 'demo';
   const processing = !!active && (!receipt || receipt.status === 'processing') && !error;
   return <>
     <a className="skip" href="#workspace">{t('skip')}</a>
@@ -132,7 +150,7 @@ function App() {
       <div className="frame brand-content">
         <span className="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <span className="brand">{t('app')}</span>
-        <span className="local"><span aria-hidden="true"></span>{t('local')}</span>
+        <span className="local"><span className={demoMode ? 'demo-dot' : ''} aria-hidden="true"></span>{t(demoMode ? 'demoBadge' : 'local')}</span>
       </div>
     </header>
     <main className="frame" id="workspace">
@@ -140,6 +158,17 @@ function App() {
         <h1 ref={heading} tabIndex={-1}>{t('workbench')}</h1>
         <p>{t('intro')}</p>
       </div>
+      {demoMode && <section className="notice demo-banner" aria-label={t('demoBannerTitle')}>
+        <div className="section-head">
+          <div>
+            <strong>{t('demoBannerTitle')}</strong>
+            <p>{t('demoBannerBody', { minutes: Math.round((capabilities?.demoTtlSeconds ?? 1800) / 60) })}</p>
+          </div>
+          <button type="button" className="secondary" disabled={busy || processing} onClick={() => void clearDemoSession()}>
+            {t('demoClear')}
+          </button>
+        </div>
+      </section>}
       <div className="layout">
         <aside className="sidebar">
           <section className="surface intake" aria-labelledby="intake-title">
@@ -169,10 +198,22 @@ function App() {
                   <option value="llm" disabled={!capabilities?.llmEnabled}>{t('extractorLlm')}</option>
                 </select>
                 <button type="submit" className="primary" disabled={!file}>{t('import')}</button>
-                <button type="button" className="secondary" onClick={() => void importReceipt(true)}>{t('sample')}</button>
+                <button type="button" className="secondary" onClick={() => void importReceipt({ url: '/samples/receipt.jpg', locale: 'en-US' })}>{t('sample')}</button>
+                <div className="real-samples">
+                  <label htmlFor="real-sample">{t('realSampleLabel')}</label>
+                  <select id="real-sample" value={sampleId} onChange={event => setSampleId(event.target.value)}>
+                    <option value="cord-bakery-01">{t('sampleBakery')}</option>
+                    <option value="cord-cafe-02">{t('sampleCafe')}</option>
+                    <option value="cord-mart-03">{t('sampleMart')}</option>
+                  </select>
+                  <button type="button" className="secondary" onClick={() => void importReceipt({ url: `/samples/cord/${sampleId}`, locale: 'id-ID' })}>
+                    {t('realSampleButton')}
+                  </button>
+                  <p className="helper">{t('sampleAttribution')}</p>
+                </div>
               </fieldset>
             </form>
-            <p className="privacy">{t('privacy')}</p>
+            <p className="privacy">{t(demoMode ? 'privacyDemo' : 'privacy')}</p>
           </section>
           {!!history.length && <section className="surface history" aria-labelledby="history-title">
             <h2 id="history-title">{t('history')}</h2>

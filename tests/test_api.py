@@ -323,3 +323,63 @@ def test_capabilities_and_extractor_routing():
             assert reprocessed["pages"][0]["geometry"]["quadDetected"] is True
 
 
+def test_demo_mode_limits_samples_session_and_bind_guard(monkeypatch):
+    import pytest
+
+    from backend.extractors.llm_extractor import is_llm_enabled
+    from backend.serve import resolve_bind_config
+
+    bind_all = "0.0.0" + ".0"
+    monkeypatch.setenv("RECEIPT_MODE", "local")
+    monkeypatch.setenv("RECEIPT_HOST", bind_all)
+    with pytest.raises(RuntimeError):
+        resolve_bind_config()
+
+    monkeypatch.setenv("RECEIPT_MODE", "demo")
+    monkeypatch.setenv("RECEIPT_HOST", bind_all)
+    monkeypatch.setenv("RECEIPT_LLM_ENABLED", "1")
+    monkeypatch.delenv("RECEIPT_DEMO_LLM_ALLOWED", raising=False)
+    mode, host, _port, _proxy = resolve_bind_config()
+    assert (mode, host) == ("demo", bind_all)
+    assert is_llm_enabled() is False
+
+    monkeypatch.setenv("RECEIPT_DEMO_TTL_SECONDS", "9999")
+    monkeypatch.setenv("RECEIPT_DEMO_RATE_LIMIT", "2")
+    monkeypatch.setenv("RECEIPT_DEMO_RATE_WINDOW", "60")
+    monkeypatch.delenv("RECEIPT_TRUST_PROXY", raising=False)
+
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        app = create_app(Path(folder), pipeline=StubPipeline(), mode="demo")
+        with TestClient(app, base_url="https://demo.example.com") as client:
+            caps = client.get("/api/v1/capabilities")
+            assert caps.status_code == 200
+            body = caps.json()
+            assert body["mode"] == "demo"
+            assert body["demoTtlSeconds"] == 1800
+            assert body["llmEnabled"] is False
+
+            sample = client.get("/samples/cord/cord-cafe-02")
+            assert sample.status_code == 200
+            assert sample.headers["content-type"] == "image/jpeg"
+            assert client.get("/samples/cord/unknown").status_code == 404
+
+            sample_bytes = FIXTURE.read_bytes()
+            r1 = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=sample_bytes)
+            r2 = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=sample_bytes)
+            assert r1.status_code == 202 and r2.status_code == 202
+            # Spoofed X-Forwarded-For must NOT bypass pre-decode per-client rate limits when proxy is untrusted.
+            throttled = client.post(
+                "/api/v1/documents",
+                headers={**WRITE_HEADERS, "X-Forwarded-For": "203.0.113.9"},
+                content=b"",
+            )
+            assert throttled.status_code == 429
+            assert "Retry-After" in throttled.headers
+
+            cleared = client.delete("/api/v1/session", headers=WRITE_HEADERS)
+            assert cleared.status_code == 204
+            assert client.get("/api/v1/documents").json()["documents"] == []
+
+
+

@@ -1,8 +1,10 @@
 """Short-lived worker for bounded untrusted image/PDF decoding and preprocessing."""
 
 import base64
+import contextlib
 import json
 import math
+import os
 import sys
 from contextlib import closing
 from io import BytesIO
@@ -108,7 +110,19 @@ def prepare(raw, corrected=True, corners=None):
     return result
 
 
+def _apply_worker_cpu_limit():
+    with contextlib.suppress(ImportError, ValueError, OSError):
+        import resource
+
+        cpu_cap = max(5, min(60, int(os.getenv("RECEIPT_JOB_CPU_SECONDS", "20"))))
+        rlimit_fn = getattr(resource, "setrlimit", None)
+        rlimit_cpu = getattr(resource, "RLIMIT_CPU", None)
+        if callable(rlimit_fn) and rlimit_cpu is not None:
+            rlimit_fn(rlimit_cpu, (cpu_cap, cpu_cap))
+
+
 def main():
+    _apply_worker_cpu_limit()
     try:
         corners = None
         if "--corners" in sys.argv:

@@ -22,10 +22,11 @@ LOGGER = logging.getLogger("receipt")
 
 
 class Receipts:
-    def __init__(self, store, pipeline, extractors=None):
+    def __init__(self, store, pipeline, extractors=None, *, preview_ttl=PREVIEW_TTL):
         self.store = store
         self.pipeline = pipeline
         self.extractors = extractors if extractors is not None else default_extractors()
+        self.preview_ttl = min(PREVIEW_TTL, max(60, int(preview_ttl)))
         self.previews = OrderedDict()
         self.admission = asyncio.Lock()
         self.job = None
@@ -80,7 +81,7 @@ class Receipts:
                 self.sweep_previews()
                 if len(self.previews) == PREVIEW_SLOTS:
                     self.previews.popitem(last=False)
-                self.previews[document_id] = (monotonic() + PREVIEW_TTL, images)
+                self.previews[document_id] = (monotonic() + self.preview_ttl, images)
         except (PipelineError, ExtractorError) as exc:
             self.store.fail(document_id, str(exc))
         except asyncio.CancelledError:
@@ -125,7 +126,7 @@ class Receipts:
             images = existing[1]
             images[0] = {key: base64.b64decode(result["pages"][0][key]["data"]) for key in ("original", "corrected")}
         self.sweep_previews()
-        self.previews[document_id] = (monotonic() + PREVIEW_TTL, images)
+        self.previews[document_id] = (monotonic() + self.preview_ttl, images)
 
 
 def export_data(document):
