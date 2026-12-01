@@ -99,9 +99,9 @@ LABELS = {
 
 SKIP = re.compile(
     r"\b(?:sub\s?-?\s?total|zwischensumme|net1?\s*amt|cash|tunai|pay\s*cash|change(?:\s*due)?|changed|"
-    r"kembalian?|card|tender|payment|rounding|pembulatan|service(?:\s*charge)?|svc\s*chg|srv\s*ch|"
+    r"kembali(?:an)?|card|tender|payment|rounding|pembulatan|service(?:\s*charge)?|svc\s*chg|srv\s*ch|"
     r"visa|mastercard|amex|debit|kredit|credit|e-?money|gopay|ovo|dana|"
-    r"datum|date|telephone|phone|tel|invoice|receipt|beleg|total\s*(?:qty|item|items))\b",
+    r"datum|date|telephone|phone|tel|invoice|receipt|beleg|items\s*:\s*\d+|total\s*(?:qty|item|items))\b",
     re.I,
 )
 DATE = re.compile(r"(?<![0-9])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[/.][0-9]{1,2}[/.][0-9]{4})(?![0-9])")
@@ -236,6 +236,8 @@ def amount_line(line: list[dict[str, Any]], locale: str) -> tuple[str, int, list
     for count in range(min(3, len(line) - 1), 0, -1):
         suffix = line[-count:]
         suffix_text = " ".join(token["text"] for token in suffix)
+        if locale == "id-ID":
+            suffix_text = suffix_text.rstrip(".,:;")
         try:
             value = money(suffix_text, locale)
         except ValueError:

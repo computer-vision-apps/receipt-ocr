@@ -8,7 +8,11 @@ from collections import OrderedDict
 from io import StringIO
 from time import monotonic
 
-from backend.domain import mask, proposal, redact_tokens
+import cv2
+import numpy as np
+
+from backend.domain import mask, redact_tokens
+from backend.extractors import ExtractorError, default_extractors
 from backend.pipeline import PipelineError
 
 PREVIEW_TTL = 15 * 60
@@ -18,12 +22,16 @@ LOGGER = logging.getLogger("receipt")
 
 
 class Receipts:
-    def __init__(self, store, pipeline):
+    def __init__(self, store, pipeline, extractors=None):
         self.store = store
         self.pipeline = pipeline
+        self.extractors = extractors if extractors is not None else default_extractors()
         self.previews = OrderedDict()
         self.admission = asyncio.Lock()
         self.job = None
+
+    def supports(self, extractor_name):
+        return extractor_name in self.extractors
 
     def sweep_previews(self):
         for key, (expires, _) in list(self.previews.items()):
@@ -43,16 +51,23 @@ class Receipts:
             return entry[1][index][view]
         return None
 
-    async def process(self, document_id, raw, locale):
+    async def process(self, document_id, raw, locale, extractor_name="deterministic"):
         try:
             result = await self.pipeline.run(raw)
             tokens = redact_tokens(result["tokens"])
-            fields = proposal(tokens, locale)
             meta, images = [], []
             for page in result["pages"]:
                 meta.append({"originalSize": page["original"]["size"], "ocrSize": page["corrected"]["size"],
                              "originalToOcr": page["originalToOcr"], "geometry": page["geometry"]})
                 images.append({key: base64.b64decode(page[key]["data"]) for key in ("original", "corrected")})
+            extractor = self.extractors.get(extractor_name)
+            if extractor is None:
+                raise ExtractorError(f"{extractor_name}_unavailable")
+            page_image = None
+            if images and extractor_name in {"donut", "llm"}:
+                arr = np.frombuffer(images[0]["original"], dtype=np.uint8)
+                page_image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            fields = await asyncio.to_thread(extractor.extract, tokens, locale, image=page_image)
             if self.store.finish(
                 document_id,
                 meta,
@@ -66,7 +81,7 @@ class Receipts:
                 if len(self.previews) == PREVIEW_SLOTS:
                     self.previews.popitem(last=False)
                 self.previews[document_id] = (monotonic() + PREVIEW_TTL, images)
-        except PipelineError as exc:
+        except (PipelineError, ExtractorError) as exc:
             self.store.fail(document_id, str(exc))
         except asyncio.CancelledError:
             self.store.fail(document_id, "interrupted")

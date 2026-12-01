@@ -1,0 +1,252 @@
+"""Benchmark deterministic, Donut, and optional Ollama LLM extractors on real CORD receipts."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import sys
+from pathlib import Path
+from statistics import median, quantiles
+from time import perf_counter
+from typing import Any
+
+import cv2
+import psutil
+
+from backend.extractors.deterministic import DeterministicExtractor
+from backend.extractors.donut_extractor import DonutExtractor
+from backend.extractors.llm_extractor import LlmExtractor
+from evaluation.ocr_benchmark import item_f1
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_MANIFEST = ROOT / ".local" / "datasets" / "cord-v2" / "manifest.json"
+DEFAULT_CACHE = ROOT / ".local" / "datasets" / "cord-v2" / "ocr_cache"
+
+
+def score_extractor(
+    extractor: Any,
+    fixtures: list[dict[str, Any]],
+    dataset_root: Path,
+    ocr_cache: dict[str, dict[str, Any]] | None,
+    *,
+    ocr_label: str,
+    mode: str,
+    needs_image: bool,
+    limit: int | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if hasattr(extractor, "warmup"):
+        extractor.warmup()
+    proc = psutil.Process(os.getpid())
+    subset = fixtures[:limit] if limit else fixtures
+    rows: list[dict[str, Any]] = []
+
+    for fixture in subset:
+        fid = fixture["id"]
+        cached = (ocr_cache or {}).get(fid, {})
+        tokens = cached.get("tokens", [])
+        ocr_latency = float(cached.get("latencyMs", 0.0))
+
+        image = None
+        if needs_image:
+            image = cv2.imread(str(dataset_root / fixture["path"]))
+            if image is not None and max(image.shape[:2]) > 1500:
+                s = 1500.0 / max(image.shape[:2])
+                image = cv2.resize(image, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+
+        t0 = perf_counter()
+        failure = None
+        try:
+            prop = extractor.extract(tokens, fixture["locale"], image=image)
+        except Exception as exc:  # noqa: BLE001
+            prop = {
+                "values": {"merchant": None, "date": None, "tax": None, "discount": None, "total": None, "items": []},
+                "sources": {},
+                "warnings": ["extractor_failed"],
+                "differenceMinor": None,
+                "extractor": {"name": getattr(extractor, "name", "unknown"), "latencyMs": 0.0},
+            }
+            failure = str(exc)
+        ext_ms = round((perf_counter() - t0) * 1000, 1)
+
+        pred = prop["values"]
+        truth = fixture["fields"]
+        prec, rec, f1 = item_f1(truth["items"], pred["items"])
+        ext_meta = prop.get("extractor") or {}
+        rows.append(
+            {
+                "id": fid,
+                "ocrLatencyMs": ocr_latency,
+                "extractorLatencyMs": ext_ms,
+                "totalLatencyMs": round(ocr_latency + ext_ms, 1),
+                "totalExact": truth["total"] == pred["total"] if truth["total"] is not None else None,
+                "taxExact": truth["tax"] == pred["tax"] if truth["tax"] is not None else None,
+                "discountExact": truth["discount"] == pred["discount"] if truth["discount"] is not None else None,
+                "itemPrecision": prec,
+                "itemRecall": rec,
+                "itemF1": f1,
+                "discrepancy": bool(prop.get("differenceMinor")),
+                "unsupported": "unsupported_fields" in prop.get("warnings", []),
+                "promptTokens": ext_meta.get("promptTokens"),
+                "completionTokens": ext_meta.get("completionTokens"),
+                "predictedTotal": pred["total"],
+                "truthTotal": truth["total"],
+                "predictedItems": len(pred["items"]),
+                "truthItems": len(truth["items"]),
+                "failure": failure,
+            }
+        )
+
+    mem = proc.memory_info()
+    peak_mib = round(getattr(mem, "peak_wset", mem.rss) / (1024 * 1024), 1)
+    matched_ocr = [ocr_cache[f["id"]] for f in subset if ocr_cache and f["id"] in ocr_cache]
+    ext_times = [r["extractorLatencyMs"] for r in rows]
+    tot_times = [r["totalLatencyMs"] for r in rows]
+    total_hits = [r["totalExact"] for r in rows if r["totalExact"] is not None]
+    tax_hits = [r["taxExact"] for r in rows if r["taxExact"] is not None]
+    disc_hits = [r["discountExact"] for r in rows if r["discountExact"] is not None]
+
+    prompt_toks = [r["promptTokens"] for r in rows if r["promptTokens"] is not None]
+    comp_toks = [r["completionTokens"] for r in rows if r["completionTokens"] is not None]
+
+    summary = {
+        "ocr": ocr_label,
+        "mode": mode,
+        "extractor": extractor.name,
+        "extractorVersion": extractor.version,
+        "receipts": len(rows),
+        "failures": sum(1 for r in rows if r["failure"]),
+        "cer": round(
+            sum(c.get("charEdits", 0) for c in matched_ocr) / max(1, sum(c.get("chars", 0) for c in matched_ocr)),
+            4,
+        )
+        if matched_ocr
+        else None,
+        "wer": round(
+            sum(c.get("wordEdits", 0) for c in matched_ocr) / max(1, sum(c.get("words", 0) for c in matched_ocr)),
+            4,
+        )
+        if matched_ocr
+        else None,
+        "totalAccuracy": round(sum(1 for x in total_hits if x) / max(1, len(total_hits)), 4),
+        "taxExact": round(sum(1 for x in tax_hits if x) / max(1, len(tax_hits)), 4),
+        "discountExact": round(sum(1 for x in disc_hits if x) / max(1, len(disc_hits)), 4) if disc_hits else None,
+        "itemPrecision": round(sum(r["itemPrecision"] for r in rows) / len(rows), 4),
+        "itemRecall": round(sum(r["itemRecall"] for r in rows) / len(rows), 4),
+        "itemF1": round(sum(r["itemF1"] for r in rows) / len(rows), 4),
+        "discrepancyShare": round(sum(1 for r in rows if r["discrepancy"]) / len(rows), 4),
+        "unsupportedShare": round(sum(1 for r in rows if r["unsupported"]) / len(rows), 4),
+        "extractorP50Ms": round(median(ext_times), 1),
+        "extractorP95Ms": round(quantiles(ext_times, n=20, method="inclusive")[18], 1)
+        if len(ext_times) > 1
+        else ext_times[0],
+        "e2eP50Ms": round(median(tot_times), 1),
+        "e2eP95Ms": round(quantiles(tot_times, n=20, method="inclusive")[18], 1)
+        if len(tot_times) > 1
+        else tot_times[0],
+        "peakMiB": peak_mib,
+        "meanPromptTokens": round(sum(prompt_toks) / len(prompt_toks), 1) if prompt_toks else None,
+        "meanCompletionTokens": round(sum(comp_toks) / len(comp_toks), 1) if comp_toks else None,
+    }
+    return summary, rows
+
+
+def _load_cache(cache_file: Path) -> dict[str, dict[str, Any]]:
+    records = json.loads(cache_file.read_text(encoding="utf-8"))
+    return {r["id"]: r for r in records}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
+    parser.add_argument("--split", choices=("validation", "test"), default="test")
+    parser.add_argument("--ocr-specs", nargs="+", default=["doctr-fast_raw", "doctr-fast_corrected"])
+    parser.add_argument("--extractors", nargs="+", default=["deterministic", "donut"])
+    parser.add_argument("--ollama-model", default="gemma4:latest")
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--output", type=Path, default=ROOT / "evaluation" / "extractor_comparison.json")
+    parser.add_argument("--rows-output", type=Path, default=ROOT / ".local" / "extractor_rows.json")
+    args = parser.parse_args()
+
+    manifest_bytes = args.manifest.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    fixtures = [f for f in manifest["fixtures"] if f["split"] == args.split]
+    if args.split == "validation":
+        fixtures = [f for f in fixtures if not f.get("excludedFromTuning")]
+
+    summaries: list[dict[str, Any]] = []
+    all_rows: dict[str, list[dict[str, Any]]] = {}
+
+    shared_donut = DonutExtractor() if "donut" in args.extractors else None
+    if shared_donut is not None:
+        # Donut is OCR-free on image; evaluate once without OCR tokens, plus once grounded on each requested OCR spec.
+        summary, rows = score_extractor(
+            shared_donut,
+            fixtures,
+            args.manifest.parent,
+            None,
+            ocr_label="none (OCR-free)",
+            mode="raw",
+            needs_image=True,
+            limit=args.limit,
+        )
+        summaries.append(summary)
+        all_rows["none/raw/donut"] = rows
+        print(json.dumps(summary), flush=True)
+
+    for spec in args.ocr_specs:
+        cache_path = args.cache_dir / f"{spec}.json"
+        if not cache_path.is_file():
+            print(f"Skipping missing OCR cache: {cache_path}", file=sys.stderr)
+            continue
+        ocr_name, mode = spec.rsplit("_", 1)
+        cache = _load_cache(cache_path)
+        for ext_name in args.extractors:
+            if ext_name == "deterministic":
+                ext: Any = DeterministicExtractor()
+                needs_img = False
+            elif ext_name == "donut":
+                assert shared_donut is not None
+                ext = shared_donut
+                needs_img = True
+            elif ext_name == "llm":
+                ext = LlmExtractor(provider="ollama", model=args.ollama_model, use_vision=False, timeout=45.0)
+                needs_img = False
+            elif ext_name == "vlm":
+                ext = LlmExtractor(provider="ollama", model=args.ollama_model, use_vision=True, timeout=60.0)
+                needs_img = True
+            else:
+                raise ValueError(f"Unknown extractor: {ext_name}")
+            summary, rows = score_extractor(
+                ext,
+                fixtures,
+                args.manifest.parent,
+                cache,
+                ocr_label=ocr_name,
+                mode=mode,
+                needs_image=needs_img,
+                limit=args.limit,
+            )
+            summaries.append(summary)
+            all_rows[f"{ocr_name}/{mode}/{ext_name}"] = rows
+            print(json.dumps(summary), flush=True)
+
+    payload = {
+        "dataset": manifest.get("dataset"),
+        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "split": args.split,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "results": summaries,
+    }
+    args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    args.rows_output.parent.mkdir(parents=True, exist_ok=True)
+    args.rows_output.write_text(json.dumps(all_rows, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {args.output}")
+
+
+if __name__ == "__main__":
+    main()

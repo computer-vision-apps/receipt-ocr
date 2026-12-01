@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, documents, endpoint, writeHeaders, type Locale, type Receipt, type Summary, type Token } from './api';
+import { api, documents, endpoint, writeHeaders, type Capabilities, type ExtractorName, type Locale, type Receipt, type Summary, type Token } from './api';
 import { message, t } from './content';
 import { Preview } from './preview';
 import { Review } from './review';
@@ -13,6 +13,8 @@ function App() {
   const [receipt, setReceipt] = useState<Receipt>();
   const [active, setActive] = useState('');
   const [locale, setLocale] = useState<Locale>('en-US');
+  const [extractor, setExtractor] = useState<ExtractorName>('deterministic');
+  const [capabilities, setCapabilities] = useState<Capabilities>();
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +34,9 @@ function App() {
     api<{ documents: Summary[] }>(documents, { signal: controller.signal })
       .then(result => setHistory(result.documents))
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    api<Capabilities>('/api/v1/capabilities', { signal: controller.signal })
+      .then(result => setCapabilities(result))
+      .catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -83,7 +88,7 @@ function App() {
       if (body.size > MAX_BYTES) throw new Error('upload_limit');
       const format = sample ? 'en-US' : locale;
       if (sample) setLocale(format);
-      const result = await api<{ documentId: string }>(`${documents}?locale=${format}`, {
+      const result = await api<{ documentId: string }>(`${documents}?locale=${format}&extractor=${extractor}`, {
         method: 'POST', headers: { ...writeHeaders, 'Content-Type': 'application/octet-stream' }, body,
       });
       open(result.documentId);
@@ -148,6 +153,12 @@ function App() {
                   <option value="de-DE">{t('localeEur')}</option>
                   <option value="id-ID">{t('localeIdr')}</option>
                   <option value="ms-MY">{t('localeMyr')}</option>
+                </select>
+                <label htmlFor="extractor">{t('extractor')}</label>
+                <select id="extractor" value={extractor} onChange={event => setExtractor(event.target.value as ExtractorName)}>
+                  <option value="deterministic">{t('extractorDeterministic')}</option>
+                  <option value="donut" disabled={capabilities ? !capabilities.extractors.find(e => e.id === 'donut')?.available : false}>{t('extractorDonut')}</option>
+                  <option value="llm" disabled={!capabilities?.llmEnabled}>{t('extractorLlm')}</option>
                 </select>
                 <button type="submit" className="primary" disabled={!file}>{t('import')}</button>
                 <button type="button" className="secondary" onClick={() => void importReceipt(true)}>{t('sample')}</button>

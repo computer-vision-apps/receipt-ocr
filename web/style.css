@@ -137,10 +137,12 @@
   .field { display: grid; align-content: start; min-width: 0; gap: 5px; }
   .field-merchant, .field-total { grid-column: 1 / -1; }
   .field-total input { font-size: 1.2rem; font-weight: 650; }
-  .source, .no-source { font-size: .76rem; text-align: start; overflow-wrap: anywhere; }
+  .source, .no-source, .source-unsupported { font-size: .76rem; text-align: start; overflow-wrap: anywhere; }
   .source { justify-self: start; color: var(--accent); background: var(--soft); border: 1px solid transparent; border-radius: 5px;
     min-height: 30px; padding: 4px 6px; }
   .source[aria-pressed="true"] { border-color: var(--accent); }
+  .source-unsupported { justify-self: start; color: #731d36; background: #fcebf0; border: 1px solid #d99aab;
+    border-radius: 5px; padding: 4px 7px; font-weight: 600; }
   .no-source { color: var(--muted); }
   .line-items { border-block-start: 1px solid var(--edge); margin-block: 17px; padding-block-start: 11px; }
   .line-items legend { padding-inline-end: 6px; }

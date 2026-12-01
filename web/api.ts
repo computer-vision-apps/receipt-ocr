@@ -1,8 +1,16 @@
 export type Locale = 'en-US' | 'de-DE' | 'id-ID' | 'ms-MY';
 export type Currency = 'USD' | 'EUR' | 'IDR' | 'MYR';
+export type ExtractorName = 'deterministic' | 'donut' | 'llm';
 export type Status = 'processing' | 'needs_review' | 'confirmed' | 'failed';
 export type Box = [number, number, number, number];
 export type View = 'original' | 'corrected';
+
+export interface Capabilities {
+  extractors: { id: ExtractorName; available: boolean; requiresOptIn: boolean }[];
+  llmEnabled: boolean;
+  mode: string;
+  locales: Locale[];
+}
 
 export interface Token {
   id: string;
@@ -16,6 +24,7 @@ export interface Evidence {
   text: string;
   tokenIds: string[];
   confidence: number;
+  unsupported?: boolean;
 }
 
 export interface Values {
@@ -55,6 +64,7 @@ export interface Receipt extends Summary {
     sources: Record<Field, Evidence | null> & { items: { name: Evidence; amount: Evidence }[] };
     warnings: string[];
     differenceMinor: number | null;
+    extractor?: { name: string; version: string };
   };
   review?: { values: Values; differenceMinor: number | null; acceptedDiscrepancy: boolean };
 }

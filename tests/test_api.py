@@ -235,3 +235,72 @@ def test_geometry_deskew_and_media_prepare_paths():
     assert len(prepared) == 1
     assert prepared[0]["corrected"]["data"] == prepared[0]["original"]["data"]
     assert base64.b64decode(prepared[0]["original"]["data"]).startswith(b"\x89PNG")
+
+
+def test_capabilities_and_extractor_routing():
+    class UnsupportedStubExtractor:
+        name = "llm"
+        version = "stub"
+
+        def extract(self, tokens, locale, *, image=None):
+            from backend.extractors.base import reconcile_provenance
+
+            return reconcile_provenance(
+                {
+                    "merchant": "Ghost Store",
+                    "date": None,
+                    "tax": 64,
+                    "discount": None,
+                    "total": 999,
+                    "items": [{"name": "Apples", "amount": 800}],
+                },
+                tokens,
+                locale,
+                meta={"name": self.name, "version": self.version},
+            )
+
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        app = create_app(Path(folder), pipeline=StubPipeline())
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            caps = client.get("/api/v1/capabilities")
+            assert caps.status_code == 200
+            body = caps.json()
+            assert body["llmEnabled"] is False
+            assert body["mode"] == "local"
+            assert client.post(
+                "/api/v1/documents?extractor=llm",
+                headers=WRITE_HEADERS,
+                content=FIXTURE.read_bytes(),
+            ).status_code == 422
+
+        app_with_stub = create_app(
+            Path(folder),
+            pipeline=StubPipeline(),
+            extractors={"deterministic": UnsupportedStubExtractor(), "llm": UnsupportedStubExtractor()},
+        )
+        with TestClient(app_with_stub, base_url="http://127.0.0.1") as client:
+            caps = client.get("/api/v1/capabilities").json()
+            assert caps["llmEnabled"] is True
+            res = client.post(
+                "/api/v1/documents?extractor=llm",
+                headers=WRITE_HEADERS,
+                content=FIXTURE.read_bytes(),
+            )
+            assert res.status_code == 202
+            doc_id = res.json()["documentId"]
+            detail = None
+            for _ in range(40):
+                row = client.get(f"/api/v1/documents/{doc_id}").json()
+                if row["status"] == "needs_review":
+                    detail = row
+                    break
+                time.sleep(0.02)
+            assert detail is not None
+            proposal = detail["proposal"]
+            assert proposal["extractor"]["name"] == "llm"
+            assert "unsupported_fields" in proposal["warnings"]
+            assert proposal["sources"]["merchant"]["unsupported"] is True
+            assert proposal["sources"]["total"]["unsupported"] is True
+            assert proposal["sources"]["tax"]["unsupported"] is False
+

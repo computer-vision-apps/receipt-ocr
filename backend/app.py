@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.application import Receipts, export_csv, export_data
 from backend.domain import LOCALES, MAX_ITEMS, normalize_review
+from backend.extractors import EXTRACTORS, ExtractorName, available_extractors
 from backend.pipeline import ROOT, Pipeline
 from backend.store import Store, StoreError
 
@@ -68,9 +69,9 @@ async def read_bounded(request, limit, code):
     return bytes(content)
 
 
-def create_app(profile: Path, pipeline=None):
+def create_app(profile: Path, pipeline=None, extractors=None):
     store = Store(profile / "receipts.sqlite3")
-    service = Receipts(store, pipeline or Pipeline(profile / "scratch"))
+    service = Receipts(store, pipeline or Pipeline(profile / "scratch"), extractors=extractors)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -144,10 +145,25 @@ def create_app(profile: Path, pipeline=None):
 def register_routes(app, service):
     store = service.store
 
+    @app.get("/api/v1/capabilities")
+    def capabilities():
+        return {
+            "extractors": available_extractors(service.extractors),
+            "llmEnabled": service.supports("llm"),
+            "mode": os.getenv("RECEIPT_MODE", "local"),
+            "locales": list(LOCALES.keys()),
+        }
+
     @app.post(API, status_code=202)
-    async def create(request: Request, locale: str = "en-US"):
+    async def create(request: Request, locale: str = "en-US", extractor: ExtractorName = "deterministic"):
         if locale not in LOCALES:
             raise HTTPException(422, "invalid_locale")
+        if extractor not in EXTRACTORS:
+            raise HTTPException(422, "invalid_extractor")
+        if extractor == "llm" and not service.supports("llm"):
+            raise HTTPException(422, "llm_disabled")
+        if not service.supports(extractor):
+            raise HTTPException(422, f"{extractor}_unavailable")
         if request.headers.get("content-encoding", "identity") != "identity":
             raise HTTPException(415, "unsupported")
         if service.admission.locked():
@@ -156,7 +172,7 @@ def register_routes(app, service):
         try:
             raw = await read_bounded(request, MAX_UPLOAD, "upload_limit")
             document_id = store.create(raw, locale)
-            service.job = asyncio.create_task(service.process(document_id, raw, locale))
+            service.job = asyncio.create_task(service.process(document_id, raw, locale, extractor))
         except BaseException:
             service.admission.release()
             raise
