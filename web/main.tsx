@@ -146,6 +146,8 @@ function App() {
                 <select id="locale" value={locale} onChange={event => setLocale(event.target.value as Locale)}>
                   <option value="en-US">{t('localeUsd')}</option>
                   <option value="de-DE">{t('localeEur')}</option>
+                  <option value="id-ID">{t('localeIdr')}</option>
+                  <option value="ms-MY">{t('localeMyr')}</option>
                 </select>
                 <button type="submit" className="primary" disabled={!file}>{t('import')}</button>
                 <button type="button" className="secondary" onClick={() => void importReceipt(true)}>{t('sample')}</button>

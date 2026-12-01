@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL CHECK(owner = 'local'),
     source_hash TEXT NOT NULL,
-    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE')),
+    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE', 'id-ID', 'ms-MY')),
     status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,

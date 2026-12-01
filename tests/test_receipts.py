@@ -1,7 +1,9 @@
 import csv
 import hashlib
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import date
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -9,11 +11,22 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from PIL import Image
 
 from backend.app import Review
 from backend.application import csv_cell, export_csv, export_data
-from backend.domain import difference, money, normalize_review, proposal, redact_tokens
+from backend.domain import (
+    LOCALES,
+    MONEY_LIMIT,
+    difference,
+    format_money,
+    money,
+    normalize_review,
+    proposal,
+    redact_tokens,
+)
 from backend.geometry import page_quad, rectify
 from backend.media import MediaError, decode
 from backend.pipeline import Pipeline, PipelineError, run_worker
@@ -87,9 +100,84 @@ def test_number_forms_and_separators_are_exact():
     assert money("$1,234.05", "en-US") == 123405
     assert money("1.234,05 €", "de-DE") == 123405
     assert money("-0,01", "de-DE") == -1
+    assert money("Rp 45.000", "id-ID") == 45000
+    assert money("45,000", "id-ID") == 45000
+    assert money("Rp. 1.234.567", "id-ID") == 1234567
+    assert money("7 700", "id-ID") == 7700
+    assert money("-9,545", "id-ID") == -9545
+    assert money("Rp 58000.00", "id-ID") == 58000
+    assert money("0", "id-ID") == 0
+    assert money("RM 12.50", "ms-MY") == 1250
+    assert money("RM1,234.50", "ms-MY") == 123450
+    assert money("-RM 0.50", "ms-MY") == -50
     for text in ["8,64", "8.640", "8.6", "1,2.03", "1000000.00", "NaN", "8.64e0"]:
         with pytest.raises(ValueError):
             money(text, "en-US")
+    for text in ["45.12", "45.000.00", "1,2.03", "0123", "100000000", ""]:
+        with pytest.raises(ValueError):
+            money(text, "id-ID")
+    for text in ["RM 12,50", "12.5", "RM 1000000.00"]:
+        with pytest.raises(ValueError):
+            money(text, "ms-MY")
+
+
+@given(
+    locale=st.sampled_from(tuple(LOCALES.keys())),
+    amount=st.integers(min_value=-MONEY_LIMIT, max_value=MONEY_LIMIT),
+    grouping=st.booleans(),
+)
+def test_money_format_parse_roundtrip_property(locale, amount, grouping):
+    formatted = format_money(amount, locale, grouping=grouping)
+    assert money(formatted, locale) == amount
+
+
+@given(
+    items=st.lists(st.integers(min_value=0, max_value=1_000_000), min_size=1, max_size=20),
+    tax=st.one_of(st.none(), st.integers(min_value=0, max_value=200_000)),
+    discount=st.one_of(st.none(), st.integers(min_value=0, max_value=200_000)),
+    err=st.integers(min_value=-50_000, max_value=50_000),
+)
+def test_exact_reconciliation_difference_property(items, tax, discount, err):
+    total = sum(items) + (tax or 0) - (discount or 0) + err
+    values = {
+        "items": [{"name": f"i{i}", "amount": amt} for i, amt in enumerate(items)],
+        "tax": tax,
+        "discount": discount,
+        "total": total,
+    }
+    assert difference(values) == err
+
+
+def test_indonesian_and_malaysian_proposal_extraction():
+    idr_tokens = tokens_for(
+        [
+            "20/11/2026",
+            "1 REAL GANACHE 16,500",
+            "2 EGG TART 26.000",
+            "Service Charge 2.000",
+            "Diskon -2,500",
+            "PB1 10% Rp 4.000",
+            "Total Bayar Rp 46.000",
+            "Cash 50,000",
+            "Change 4,000",
+        ]
+    )
+    idr_prop = proposal(idr_tokens, "id-ID")
+    assert idr_prop["values"]["date"] == "2026-11-20"
+    assert idr_prop["values"]["items"] == [
+        {"name": "1 REAL GANACHE", "amount": 16500},
+        {"name": "2 EGG TART", "amount": 26000},
+    ]
+    assert idr_prop["values"]["discount"] == 2500
+    assert idr_prop["values"]["tax"] == 4000
+    assert idr_prop["values"]["total"] == 46000
+    assert idr_prop["differenceMinor"] == 2000  # excludes service charge
+
+    myr_tokens = tokens_for(["Kopitiam", "15/08/2026", "Kaya Toast RM 5.50", "SST 6% RM 0.33", "Total RM 5.83"])
+    myr_prop = proposal(myr_tokens, "ms-MY")
+    assert myr_prop["values"]["total"] == 583
+    assert myr_prop["values"]["tax"] == 33
+    assert myr_prop["differenceMinor"] == 0
 
 
 def test_discount_ambiguity_and_summary_labels():
@@ -279,6 +367,65 @@ def test_version_conflict_delete_cascade_and_expiry():
         interrupted = store.create(b"interrupt", "en-US")
         store.initialize()
         assert store.get(interrupted)["errorCode"] == "interrupted"
+
+
+def test_store_migrates_v1_database_to_v2():
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as directory:
+        db_path = Path(directory) / "v1.sqlite3"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.executescript(
+                """
+                CREATE TABLE documents (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL CHECK(owner = 'local'),
+                    source_hash TEXT NOT NULL,
+                    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE')),
+                    status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0 CHECK(version BETWEEN 0 AND 40),
+                    error_code TEXT
+                );
+                CREATE TABLE ocr_runs (
+                    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+                    engine_version TEXT NOT NULL,
+                    preprocessing_version TEXT NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    pages TEXT NOT NULL,
+                    tokens TEXT NOT NULL
+                );
+                CREATE TABLE extracted_fields (
+                    document_id TEXT PRIMARY KEY REFERENCES ocr_runs(document_id) ON DELETE CASCADE,
+                    proposal TEXT NOT NULL
+                );
+                CREATE TABLE user_corrections (
+                    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                    version INTEGER NOT NULL,
+                    actor TEXT NOT NULL CHECK(actor = 'local'),
+                    reviewed_at INTEGER NOT NULL,
+                    values_json TEXT NOT NULL,
+                    difference_minor INTEGER,
+                    accepted_discrepancy INTEGER NOT NULL CHECK(accepted_discrepancy IN (0, 1)),
+                    PRIMARY KEY(document_id, version)
+                );
+                INSERT INTO documents VALUES (
+                    'doc-1', 'local', 'abc', 'en-US', 'needs_review', 1000, 9999999999, 0, NULL
+                );
+                INSERT INTO ocr_runs VALUES ('doc-1', 'eng', 'geo', 10.0, '[]', '[]');
+                INSERT INTO extracted_fields VALUES ('doc-1', '{"values":{"merchant":"Shop"}}');
+                PRAGMA user_version = 1;
+                """
+            )
+        store = Store(db_path)
+        store.initialize()
+        with store.connect() as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        idr_id = store.create(b"idr", "id-ID")
+        assert store.get(idr_id)["currency"] == "IDR"
+        store.delete("doc-1")
+        with store.connect() as db:
+            assert db.execute("SELECT count(*) FROM ocr_runs WHERE document_id='doc-1'").fetchone()[0] == 0
 
 
 def test_split_truth_and_checksums():

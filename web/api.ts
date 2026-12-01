@@ -1,4 +1,5 @@
-export type Locale = 'en-US' | 'de-DE';
+export type Locale = 'en-US' | 'de-DE' | 'id-ID' | 'ms-MY';
+export type Currency = 'USD' | 'EUR' | 'IDR' | 'MYR';
 export type Status = 'processing' | 'needs_review' | 'confirmed' | 'failed';
 export type Box = [number, number, number, number];
 export type View = 'original' | 'corrected';
@@ -31,7 +32,7 @@ export interface Summary {
   documentId: string;
   status: Status;
   locale: Locale;
-  currency: 'USD' | 'EUR';
+  currency: Currency;
   merchant: string | null;
   version: number;
   createdAt: string;
@@ -82,7 +83,11 @@ export const writeHeaders = { 'X-Receipt-Client': '1' };
 
 export function amount(value: number | null, locale: Locale) {
   if (value === null) return '';
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false,
-  }).format(value / 100);
+  if (locale === 'id-ID') return String(value);
+  const sign = value < 0 ? '-' : '';
+  const magnitude = Math.abs(value);
+  const whole = Math.floor(magnitude / 100);
+  const frac = String(magnitude % 100).padStart(2, '0');
+  const sep = locale === 'de-DE' ? ',' : '.';
+  return `${sign}${whole}${sep}${frac}`;
 }

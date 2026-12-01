@@ -48,11 +48,40 @@ class Store:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA.read_text(encoding="utf-8") +
-                                 "\nPRAGMA user_version = 1;\nCOMMIT;")
-            elif version != 1:
+                                 "\nPRAGMA user_version = 2;\nCOMMIT;")
+            elif version == 1:
+                self._migrate_v1_to_v2(db)
+            elif version != 2:
                 raise RuntimeError("Unsupported receipt database version")
             db.execute("UPDATE documents SET status='failed', error_code='interrupted' WHERE status='processing'")
         self.expire()
+
+    @staticmethod
+    def _migrate_v1_to_v2(db):
+        db.executescript(
+            """
+            PRAGMA foreign_keys = OFF;
+            BEGIN IMMEDIATE;
+            CREATE TABLE documents_v2 (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL CHECK(owner = 'local'),
+                source_hash TEXT NOT NULL,
+                locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE', 'id-ID', 'ms-MY')),
+                status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                version INTEGER NOT NULL DEFAULT 0 CHECK(version BETWEEN 0 AND 40),
+                error_code TEXT
+            );
+            INSERT INTO documents_v2 SELECT * FROM documents;
+            DROP TABLE documents;
+            ALTER TABLE documents_v2 RENAME TO documents;
+            CREATE INDEX IF NOT EXISTS document_expiry ON documents(expires_at);
+            PRAGMA user_version = 2;
+            COMMIT;
+            PRAGMA foreign_keys = ON;
+            """
+        )
 
     def expire(self):
         with self.connect() as db:
