@@ -1,10 +1,10 @@
 # Deploying Receipt Desk (Public Demo Mode)
 
-Receipt Desk runs locally on loopback (`127.0.0.1:8050`) by default. To expose a public web demo safely, enable `RECEIPT_MODE=demo`, which is the only mode permitted by `backend.serve` to bind `0.0.0.0`.
+Receipt Desk runs locally on `127.0.0.1:8050` by default. To expose a public web demo safely, enable `RECEIPT_MODE=demo`, which is the only mode permitted by `backend.serve` to bind `0.0.0.0`.
 
 ## Security & Resource Guardrails in `demo` Mode
 
-- **Loopback enforcement**: `python -m backend.serve` refuses non-loopback bind addresses unless `RECEIPT_MODE=demo`.
+- **Host bind restriction:** `python -m backend.serve` refuses non-localhost bind addresses unless `RECEIPT_MODE=demo`.
 - **Short retention & session wipe**: Workspace SQLite rows and in-memory PNG previews are capped to `<= 30 minutes` (`RECEIPT_DEMO_TTL_SECONDS`, max `1800`). A persistent demo banner warns users not to upload private receipts and exposes `DELETE /api/v1/session` ("Delete demo data").
 - **LLM disabled by default**: `RECEIPT_LLM_ENABLED=1` is ignored in demo mode unless `RECEIPT_DEMO_LLM_ALLOWED=1` is also set explicitly.
 - **Pre-decode rate limit & concurrency cap**: Each client IP is limited (`RECEIPT_DEMO_RATE_LIMIT`, default `8` uploads/corner updates per `60`s) **before** request bodies are buffered, returning `429` with `Retry-After`. Concurrent jobs return `429` with `Retry-After: 2`. `X-Forwarded-For` is ignored unless `RECEIPT_TRUST_PROXY=1`.

@@ -1,53 +1,54 @@
-# Intelligent Receipt & Document Understanding
+# Receipt Desk
 
-Receipt Desk is a local CV-05 workspace for turning redacted receipt scans into verified, structured data. It shows the original and corrected page beside parsed fields, and keeps the OCR word and its bounding box available while you edit a value.
+Receipt Desk captures or imports receipt scans and mobile photos, detects and lets you refine page corners, extracts words and bounding boxes locally with `docTR`, proposes structured fields with deterministic rules, a local `Donut` model, or an opt-in schema-validated LLM, and requires human confirmation before exporting JSON or CSV.
 
-[Discrepancy review screenshot](docs/evidence/review-discrepancy.png) ? [Confirmed review at 320 px](docs/evidence/review-confirmed-320.png)
+![Receipt Desk reviewing a real CORD receipt photo](docs/evidence/demo.gif)
 
-## Run locally
+## Benchmark Summary (100 Real Frozen `cord-v2` Test Receipts)
 
-Use Windows x64 with Python 3.13 and Node 22.13 or newer. From the repository root in PowerShell:
+Measured on Windows 11 CPU (Python 3.13, `naver-clova-ix/cord-v2` CC BY 4.0 test split; zero receipt failures):
+
+| Configuration | CER | WER | Total Acc | Item F1 | E2E p50 / p95 | Peak RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Tesseract.js` raw + Deterministic (baseline) | 35.60% | 59.34% | 18.95% | 0.140 | 1,093 / 2,517 ms | 110 MiB |
+| `PaddleOCR` (PP-OCRv4) raw + Deterministic | 9.51% | 30.94% | 60.00% | 0.479 | 4,745 / 9,700 ms | 409 MiB |
+| `docTR` (`db_resnet50`) raw + Deterministic | 8.35% | 17.81% | 62.11% | 0.493 | 2,396 / 3,253 ms | 1,109 MiB |
+| **`docTR` (`fast_tiny`) corrected + Deterministic (default)** | **5.92%** | **17.47%** | **63.16%** | **0.514** | **815 / 872 ms** | **866 MiB** |
+| `docTR` (`fast_tiny`) corrected + **Local `Donut`** | 5.92% | 17.47% | **95.79%** | **0.869** | 7,425 / 10,690 ms | 2,117 MiB |
+| `docTR` (`fast_tiny`) corrected + Ollama `gemma4:latest` | 5.92% | 17.47% | 86.32% | 0.747 | 10,539 / 23,594 ms | *Ollama daemon* |
+
+Because `cord-v2` removes store merchant and date labels, merchant/date accuracy is not evaluated on `cord-v2`. See [architecture & benchmarks](docs/architecture.md) and the [real failure gallery](docs/evidence/failures/README.md).
+
+## Quickstart (Local)
+
+Requires Python 3.13 and Node 22+. In PowerShell from the repository root:
 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r backend/requirements.lock.txt
 npm ci --no-audit --no-fund
 npm run build
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8050 --no-proxy-headers --no-access-log
+.\.venv\Scripts\python.exe -m backend.serve
 ```
 
-Open [Receipt Desk](http://127.0.0.1:8050/) in Edge or another current Chromium browser. Confirm the service separately:
+Open `http://127.0.0.1:8050/`. By default the server binds only `127.0.0.1:8050` (`RECEIPT_PROFILE` selects a profile directory under `.local/`).
+
+- **Optional local Ollama LLM extractor:** Start Ollama locally with `gemma4:latest`, then set `RECEIPT_LLM_ENABLED=1` before starting `backend.serve`.
+- **Public demo mode / Docker:** See [docs/deploy.md](docs/deploy.md) for `RECEIPT_MODE=demo`, `compose.yaml`, and container deployment.
+
+## Verification
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8050/health/live
-```
-
-Use Ctrl+C in the server terminal to stop it. `RECEIPT_PROFILE` selects a separate local profile by slug. This is a single-worker, single-operator loopback app.
-
-## Import, confirm and export
-
-1. Choose a redacted JPEG, PNG, static WebP or PDF, select the receipt number format and choose **Import receipt**. **Try a synthetic receipt** loads the included fictional Birch Market sample.
-2. Switch between **Original** and **Corrected**. Activate an OCR evidence button to highlight the word on the page. **OCR words and positions** lists the recognized text, confidence and coordinates with a keyboard-accessible alternative to the overlay.
-3. Compare the editable values with the scan. The sample prints Apples 3.25, Oat Milk 4.75, tax 0.64 and a total of 8.64. The test-only acceptance suite injects the 8.84 OCR misread so you can reproduce the discrepancy even when ordinary OCR correctly reads 8.64.
-4. Verify the printed total, check the confirmation box and choose **Confirm and save**. Reconcile any remaining difference or explicitly accept it after checking the printed receipt.
-5. Download the confirmed record as JSON or CSV. **Delete receipt** removes the local document and its revision history. Downloaded copies are yours to manage.
-
-## Checks and experiments
-
-```powershell
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m mypy backend evaluation tools
+.\.venv\Scripts\python.exe -m pytest --cov=backend
+npm run lint
 npm run build
 npm run test:e2e
-.\.venv\Scripts\python.exe -m evaluation.compare
 ```
 
-The browser suite launches an isolated profile and uses locally installed Microsoft Edge. The comparison runs raw and corrected OCR on the same 24 [synthetic receipts](evaluation/manifest.json) across six templates. To rebuild the fixtures using the locked environment, run `.\.venv\Scripts\python.exe -m evaluation.generate`. The [architecture and case study](docs/architecture.md) describes the measures, limitations, failure checks and self-check questions.
+## Security, Privacy & Documentation
 
-## Boundaries and licenses
-
-Use redacted inputs. Uploads stay on this computer. Images go through worker pipes and are available in memory for up to 15 minutes, with up to three recent previews. SQLite retains OCR evidence and confirmed changes for 24 hours. Exports omit OCR text, images and source hashes and neutralize spreadsheet formulas in text cells. Review data may contain sensitive words if OCR misreads a pattern, so redact the image before import.
-
-The limit is 8 MiB, two PDF pages, 6 megapixels per page and 5,000 pixels per side. Supported monetary formats are USD with dot decimals and EUR with comma decimals. OCR uses an English recognition model for both formats. Arbitrary receipt layouts, languages, handwriting and document types need additional checks.
-
-Tesseract and its English trained data use Apache-2.0. The [Tesseract.js](https://github.com/naptha/tesseract.js) wrapper uses Apache-2.0 and the [npm language packaging](https://www.npmjs.com/package/@tesseract.js-data/eng) declares MIT for the package. The [architecture license inventory](docs/architecture.md#6-tools-and-license-inventory) links the OCR model, browser, Python and rendering dependencies. Synthetic receipt text and prices are fictional.
+- **Privacy defaults:** Uploads stay on the local machine; decoded images remain in memory previews (max 3 entries, 15 min TTL), while SQLite stores masked OCR tokens and versioned reviews for 24 h (30 min max in `demo` mode).
+- **Review controls:** Card numbers, emails, and phone patterns are masked before storage, LLM prompts, and exports; CSV exports escape formula prefixes (`=`, `+`, `-`, `@`); human confirmation is always required to unlock downloads.
+- **Guides & licenses:** [User Guide](docs/user-guide.md) · [Architecture & Benchmarks](docs/architecture.md) · [Dataset Register](docs/dataset-register.md) · [Receipt Capture & Redaction](docs/receipt-protocol.md) · [Deployment](docs/deploy.md) · [Learning Guide](docs/learning.md) · [MIT License](LICENSE).
