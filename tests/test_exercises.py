@@ -38,8 +38,8 @@ def test_exercise_3_provenance_grounding():
 @pytest.mark.exercise
 def test_exercise_4_debug_cord_045_split_thousands():
     baseline = proposal(CORD_045_SAMPLE_TOKENS, "id-ID")
-    assert baseline["values"]["total"] == 88
-    assert baseline["differenceMinor"] != 0
+    assert baseline["values"]["total"] is None
+    assert "missing_total" in baseline["warnings"]
 
     repaired = repair_split_thousands_tokens(CORD_045_SAMPLE_TOKENS)
     fixed = proposal(repaired, "id-ID")
