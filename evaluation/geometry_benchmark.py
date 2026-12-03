@@ -56,7 +56,9 @@ def evaluate_geometry(
 
     engine = DoctrOcrEngine(det_arch="fast_tiny", reco_arch="crnn_mobilenet_v3_small") if run_ocr else None
     raw_ce = raw_ch = raw_we = raw_w = 0
+    raw_full_ce = raw_full_we = 0
     cor_ce = cor_ch = cor_we = cor_w = 0
+    cor_full_ce = cor_full_we = 0
 
     for item in subset:
         img = cv2.imread(str(dataset_root / item["path"]))
@@ -91,22 +93,30 @@ def evaluate_geometry(
             expect = " ".join(item["expectedText"].split())
 
             t_raw = engine.recognize_page(img, page_index=0)
+            full_raw = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(t_raw))
+            full_raw = " ".join(full_raw.split())
             s_raw = filter_tokens_to_valid_regions(t_raw, valid_boxes, np.eye(3))
             rec_raw = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(s_raw))
             rec_raw = " ".join(rec_raw.split())
             raw_ce += edit_distance(expect, rec_raw)
+            raw_full_ce += edit_distance(expect, full_raw)
             raw_ch += len(expect)
             raw_we += edit_distance(expect.split(), rec_raw.split())
+            raw_full_we += edit_distance(expect.split(), full_raw.split())
             raw_w += len(expect.split())
 
             cor_img, matrix, _ = preprocess(img)
             t_cor = engine.recognize_page(cor_img, page_index=0)
+            full_cor = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(t_cor))
+            full_cor = " ".join(full_cor.split())
             s_cor = filter_tokens_to_valid_regions(t_cor, valid_boxes, matrix)
             rec_cor = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(s_cor))
             rec_cor = " ".join(rec_cor.split())
             cor_ce += edit_distance(expect, rec_cor)
+            cor_full_ce += edit_distance(expect, full_cor)
             cor_ch += len(expect)
             cor_we += edit_distance(expect.split(), rec_cor.split())
+            cor_full_we += edit_distance(expect.split(), full_cor.split())
             cor_w += len(expect.split())
 
     summary: dict[str, Any] = {
@@ -123,10 +133,14 @@ def evaluate_geometry(
     if engine is not None:
         summary.update(
             {
-                "rawCer": round(raw_ce / max(1, raw_ch), 4),
-                "rawWer": round(raw_we / max(1, raw_w), 4),
-                "correctedCer": round(cor_ce / max(1, cor_ch), 4),
-                "correctedWer": round(cor_we / max(1, cor_w), 4),
+                "rawRegionScopedCer": round(raw_ce / max(1, raw_ch), 4),
+                "rawRegionScopedWer": round(raw_we / max(1, raw_w), 4),
+                "rawFullPageCer": round(raw_full_ce / max(1, raw_ch), 4),
+                "rawFullPageWer": round(raw_full_we / max(1, raw_w), 4),
+                "correctedRegionScopedCer": round(cor_ce / max(1, cor_ch), 4),
+                "correctedRegionScopedWer": round(cor_we / max(1, cor_w), 4),
+                "correctedFullPageCer": round(cor_full_ce / max(1, cor_ch), 4),
+                "correctedFullPageWer": round(cor_full_we / max(1, cor_w), 4),
             }
         )
     return summary

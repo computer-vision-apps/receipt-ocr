@@ -13,8 +13,9 @@ from PIL import Image
 
 from backend.domain import LOCALE_SPECS, money
 from backend.extractors.base import MAX_ITEMS, ExtractorError, reconcile_provenance
+from backend.model_assets import DONUT_REPO_ID, verify_donut_assets
 
-DONUT_MODEL_ID = "naver-clova-ix/donut-base-finetuned-cord-v2"
+DONUT_MODEL_ID = DONUT_REPO_ID
 
 
 def _parse_donut_amount(raw: Any, locale: str) -> int | None:
@@ -114,8 +115,23 @@ class DonutExtractor:
                 self._device = "cpu"
             else:
                 self._device = "cuda"
-            self._processor = DonutProcessor.from_pretrained(self.model_id)
-            self._model = VisionEncoderDecoderModel.from_pretrained(self.model_id)
+
+            real_hf = getattr(DonutProcessor, "__module__", "").startswith("transformers")
+            if real_hf:
+                status = verify_donut_assets(fast=False)
+                if not status["ready"]:
+                    code = {
+                        "runtime_unavailable": "donut_unavailable",
+                        "missing_weights": "donut_model_missing",
+                        "corrupt_weights": "donut_model_corrupt",
+                    }.get(status["status"], "donut_unavailable")
+                    raise ExtractorError(code)
+                source = str(status["snapshotDir"])
+                self._processor = DonutProcessor.from_pretrained(source, local_files_only=True)
+                self._model = VisionEncoderDecoderModel.from_pretrained(source, local_files_only=True)
+            else:
+                self._processor = DonutProcessor.from_pretrained(self.model_id, local_files_only=True)
+                self._model = VisionEncoderDecoderModel.from_pretrained(self.model_id, local_files_only=True)
             self._model.to(self._device)
             self._model.eval()
 

@@ -9,12 +9,12 @@
   "normalization": "Collapse whitespace only. CER and WER are micro-averaged edit distance; field types are exact.",
   "sourceHashes": {
     "backend/geometry.py": "b2d05a24b3d4e4d52b6dc71eac736c13cab95410e6975719a76abb6d0935d1c4",
-    "backend/media.py": "dd32509dc92c9f1eea6945eaef78e3646daec8417f99122e27054f262a1c7ce5",
+    "backend/media.py": "2072cb8ada8e260dc25932d22751b0a71cb342421872b8f4db31983975cf368d",
     "backend/domain.py": "14eb362ab31f68ae344ba79b619506872ba4fcc23b5b6f951a9ba9695e7fcf76",
-    "backend/ocr/doctr_engine.py": "227dcd8f2ce0a1fab92be22834c7e48c592f8cbebddc9ea76ce59b68452e0dbc",
+    "backend/ocr/doctr_engine.py": "4780a83660ddda400766833bff342478d54a6b01b2070bbfb14f29f294fc7049",
     "backend/pipeline.py": "2df44b586296520af2b8997cc6408dc67d4adb3c8cb2f70c26d54983647bf11a",
     "package-lock.json": "b82e773fa5f15c57510f460efacce94b377246c45b7a9baba2d2eef8f5b99332",
-    "backend/requirements.lock.txt": "8ba7719c4b793fc87f1d55d6ecaa39e969a35c6954b76dff7892eb1b2a2a50b7",
+    "backend/requirements.lock.txt": "3c1f901a46c5c94486ac4b1a48d5f2be806b0a199c671d362600866b34452a32",
     "evaluation/compare.py": "2edcbcaebf0457640de2922b66f163b00422b073ee948b1b0114f370d6007cdf"
   },
   "summary": {
@@ -36,9 +36,9 @@
       },
       "fieldPrecision": 0.7778,
       "fieldRecall": 0.6667,
-      "medianMs": 1294.2,
-      "p95Ms": 1488.9,
-      "receiptsPerSecond": 0.75,
+      "medianMs": 1676.2,
+      "p95Ms": 1882.3,
+      "receiptsPerSecond": 0.58,
       "quadrilaterals": 1
     },
     "development/cafe/raw": {
@@ -59,9 +59,9 @@
       },
       "fieldPrecision": 0.8824,
       "fieldRecall": 0.7143,
-      "medianMs": 1192.5,
-      "p95Ms": 1220.2,
-      "receiptsPerSecond": 0.84,
+      "medianMs": 1510.6,
+      "p95Ms": 1558.5,
+      "receiptsPerSecond": 0.66,
       "quadrilaterals": 0
     },
     "development/corrected": {
@@ -82,9 +82,9 @@
       },
       "fieldPrecision": 0.8571,
       "fieldRecall": 0.7619,
-      "medianMs": 1266.1,
-      "p95Ms": 1443.7,
-      "receiptsPerSecond": 0.77,
+      "medianMs": 1647.7,
+      "p95Ms": 1840.6,
+      "receiptsPerSecond": 0.6,
       "quadrilaterals": 4
     },
     "development/grocer/corrected": {
@@ -105,9 +105,9 @@
       },
       "fieldPrecision": 0.8889,
       "fieldRecall": 0.7619,
-      "medianMs": 1284.0,
-      "p95Ms": 1361.4,
-      "receiptsPerSecond": 0.78,
+      "medianMs": 1631.7,
+      "p95Ms": 1687.2,
+      "receiptsPerSecond": 0.62,
       "quadrilaterals": 2
     },
     "development/grocer/raw": {
@@ -128,9 +128,9 @@
       },
       "fieldPrecision": 0.875,
       "fieldRecall": 0.6667,
-      "medianMs": 1203.7,
-      "p95Ms": 5461.7,
-      "receiptsPerSecond": 0.41,
+      "medianMs": 1513.7,
+      "p95Ms": 7824.1,
+      "receiptsPerSecond": 0.3,
       "quadrilaterals": 0
     },
     "development/kiosk/corrected": {
@@ -151,9 +151,9 @@
       },
       "fieldPrecision": 0.9,
       "fieldRecall": 0.8571,
-      "medianMs": 1229.0,
-      "p95Ms": 1360.0,
-      "receiptsPerSecond": 0.79,
+      "medianMs": 1647.7,
+      "p95Ms": 1761.6,
+      "receiptsPerSecond": 0.6,
       "quadrilaterals": 1
     },
     "development/kiosk/raw": {
@@ -174,9 +174,9 @@
       },
       "fieldPrecision": 0.9,
       "fieldRecall": 0.8571,
-      "medianMs": 1131.3,
-      "p95Ms": 1167.0,
-      "receiptsPerSecond": 0.88,
+      "medianMs": 1507.1,
+      "p95Ms": 1551.0,
+      "receiptsPerSecond": 0.67,
       "quadrilaterals": 0
     },
     "development/raw": {
@@ -197,9 +197,9 @@
       },
       "fieldPrecision": 0.8868,
       "fieldRecall": 0.746,
-      "medianMs": 1171.8,
-      "p95Ms": 3471.4,
-      "receiptsPerSecond": 0.63,
+      "medianMs": 1507.1,
+      "p95Ms": 4877.1,
+      "receiptsPerSecond": 0.47,
       "quadrilaterals": 0
     },
     "evaluation/bakery/corrected": {
@@ -220,9 +220,9 @@
       },
       "fieldPrecision": 0.7368,
       "fieldRecall": 0.6667,
-      "medianMs": 1202.5,
-      "p95Ms": 1275.6,
-      "receiptsPerSecond": 0.83,
+      "medianMs": 1668.2,
+      "p95Ms": 1736.6,
+      "receiptsPerSecond": 0.6,
       "quadrilaterals": 2
     },
     "evaluation/bakery/raw": {
@@ -243,9 +243,9 @@
       },
       "fieldPrecision": 0.7059,
       "fieldRecall": 0.5714,
-      "medianMs": 1095.5,
-      "p95Ms": 1133.3,
-      "receiptsPerSecond": 0.91,
+      "medianMs": 1479.3,
+      "p95Ms": 1503.3,
+      "receiptsPerSecond": 0.68,
       "quadrilaterals": 0
     },
     "evaluation/bookshop/corrected": {
@@ -266,9 +266,9 @@
       },
       "fieldPrecision": 0.8235,
       "fieldRecall": 0.6667,
-      "medianMs": 1261.7,
-      "p95Ms": 1304.5,
-      "receiptsPerSecond": 0.8,
+      "medianMs": 1669.0,
+      "p95Ms": 1708.3,
+      "receiptsPerSecond": 0.6,
       "quadrilaterals": 2
     },
     "evaluation/bookshop/raw": {
@@ -289,9 +289,9 @@
       },
       "fieldPrecision": 0.6667,
       "fieldRecall": 0.4762,
-      "medianMs": 1081.4,
-      "p95Ms": 1129.5,
-      "receiptsPerSecond": 0.91,
+      "medianMs": 1437.1,
+      "p95Ms": 1511.7,
+      "receiptsPerSecond": 0.69,
       "quadrilaterals": 0
     },
     "evaluation/corrected": {
@@ -312,9 +312,9 @@
       },
       "fieldPrecision": 0.6222,
       "fieldRecall": 0.4444,
-      "medianMs": 1247.3,
-      "p95Ms": 1294.0,
-      "receiptsPerSecond": 0.81,
+      "medianMs": 1661.8,
+      "p95Ms": 1733.5,
+      "receiptsPerSecond": 0.6,
       "quadrilaterals": 6
     },
     "evaluation/hardware/corrected": {
@@ -335,9 +335,9 @@
       },
       "fieldPrecision": 0.0,
       "fieldRecall": 0.0,
-      "medianMs": 1254.3,
-      "p95Ms": 1273.3,
-      "receiptsPerSecond": 0.8,
+      "medianMs": 1656.6,
+      "p95Ms": 1717.6,
+      "receiptsPerSecond": 0.61,
       "quadrilaterals": 2
     },
     "evaluation/hardware/raw": {
@@ -358,9 +358,9 @@
       },
       "fieldPrecision": 0.0,
       "fieldRecall": 0.0,
-      "medianMs": 1110.6,
-      "p95Ms": 1136.2,
-      "receiptsPerSecond": 0.9,
+      "medianMs": 1445.7,
+      "p95Ms": 1490.6,
+      "receiptsPerSecond": 0.69,
       "quadrilaterals": 0
     },
     "evaluation/raw": {
@@ -381,9 +381,9 @@
       },
       "fieldPrecision": 0.55,
       "fieldRecall": 0.3492,
-      "medianMs": 1095.5,
-      "p95Ms": 1139.5,
-      "receiptsPerSecond": 0.91,
+      "medianMs": 1456.2,
+      "p95Ms": 1513.3,
+      "receiptsPerSecond": 0.69,
       "quadrilaterals": 0
     }
   },
@@ -435,7 +435,7 @@
           "fn": false
         }
       },
-      "latencyMs": 6208.0,
+      "latencyMs": 8929.4,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/10/2026 Apples 3.25 Oat Milk 4.75 Tax 0.64 Total 8.64",
       "predictedFields": {
@@ -504,7 +504,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1176.0,
+      "latencyMs": 1521.7,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/10/2026 Apples 3.25 Oat Milk 4.75 Tax 0.64 Total 8.64",
       "predictedFields": {
@@ -573,7 +573,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1365.6,
+      "latencyMs": 1678.7,
       "quadDetected": true,
       "recognizedText": "Birch Market 06/11/2026 Apples 4.38 Oat Milk 4.86 Tax 0.73 Total 9.97",
       "predictedFields": {
@@ -642,7 +642,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1175.0,
+      "latencyMs": 1560.7,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/11/2026 Apples 4.38 Oat Milk 4.86 Tax 0.73 Total 9.97",
       "predictedFields": {
@@ -711,7 +711,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1232.4,
+      "latencyMs": 1466.6,
       "quadDetected": false,
       "recognizedText": "Birch Market 06/12/2026 Apples 5.51 Oat Milk 4.97 Discount -0.50 Tax 0.82 Total 10.80",
       "predictedFields": {
@@ -780,7 +780,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1230.5,
+      "latencyMs": 1688.7,
       "quadDetected": true,
       "recognizedText": "Birch Market 06/12/2026 Apples 5.51 Oat Milk 4.97 Discount -0.50 Tax 0.82 Total 10,80",
       "predictedFields": {
@@ -849,7 +849,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1337.5,
+      "latencyMs": 1584.6,
       "quadDetected": false,
       "recognizedText": "Birch Morket 06/13/2026 Apples 6.64 Oet MR 5.08 Tex 0.91 Total 12.63",
       "predictedFields": {
@@ -922,7 +922,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1157.6,
+      "latencyMs": 1457.7,
       "quadDetected": false,
       "recognizedText": "Birch Morket 06/13/2026 Apples 6.64 Oet MR 5.08 Tex 0.91 Total 12.63",
       "predictedFields": {
@@ -995,7 +995,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1170.0,
+      "latencyMs": 1480.0,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2028-06-10 ess 386 Toost 537 Sales Tax 0.64 Amount Due 9.57",
       "predictedFields": {
@@ -1055,7 +1055,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1226.0,
+      "latencyMs": 1707.9,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2028-06-10 ess 386 Toost 537 Sales Tax 0.64 Amount Due 9.57",
       "predictedFields": {
@@ -1115,7 +1115,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1521.6,
+      "latencyMs": 1913.1,
       "quadDetected": true,
       "recognizedText": "Copper Cafe 2026-06-11 Espresso 4.69 Toast 5.48 Sales Tax 0.73 Amount Due 10.90",
       "predictedFields": {
@@ -1184,7 +1184,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1214.4,
+      "latencyMs": 1459.6,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2026-06-11 Espresso 4.69 Toast 5.48 Sales Tax 0.73 Amount Due 10.90",
       "predictedFields": {
@@ -1253,7 +1253,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1170.6,
+      "latencyMs": 1541.2,
       "quadDetected": false,
       "recognizedText": "Copper Cafe 2026-06-12 Espresso 5.82 Toast 5.59 Discount -0.63 Sales Tax 0.82 Amount Due 11.60",
       "predictedFields": {
@@ -1322,7 +1322,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1285.2,
+      "latencyMs": 1638.1,
       "quadDetected": false,
       "recognizedText": "Copper Cofe 2026-06-12 5.82 Espresso 5.59 Toast 0.63 Discount Sales Tax 0.82 Amount Due 11.60",
       "predictedFields": {
@@ -1387,7 +1387,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1303.3,
+      "latencyMs": 1644.5,
       "quadDetected": false,
       "recognizedText": "Copper Cofe 2026-06-13 Espresso 6.95 Toast 5.70 Sales Tax 0.91 Amount Due 13.56",
       "predictedFields": {
@@ -1456,7 +1456,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1221.2,
+      "latencyMs": 1561.5,
       "quadDetected": false,
       "recognizedText": "Copper Cofe 2026-06-13 Espresso 6.95 Toast 5.70 Sales Tax 0.91 Amount Due 13.56",
       "predictedFields": {
@@ -1525,7 +1525,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1133.3,
+      "latencyMs": 1554.7,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 10.06.2026 Brot 3,87 Saft 5,99 MwSt 0,64 Summe 10,50",
       "predictedFields": {
@@ -1594,7 +1594,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1211.0,
+      "latencyMs": 1544.7,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 10.06.2026 Brot 3,87 Saft 5,99 MwSt 0,64 Summe 10,50",
       "predictedFields": {
@@ -1663,7 +1663,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1380.0,
+      "latencyMs": 1781.2,
       "quadDetected": true,
       "recognizedText": "Linden Kiosk 11.06.2026 Brot 5,00 Saft 6,10 MwSt 0,73 Summe 11,83",
       "predictedFields": {
@@ -1732,7 +1732,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1099.4,
+      "latencyMs": 1427.7,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 11.06.2026 Brot 5,00 Saft 6,10 MwSt 0,73 Summe 11,83",
       "predictedFields": {
@@ -1801,7 +1801,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1172.9,
+      "latencyMs": 1530.2,
       "quadDetected": false,
       "recognizedText": "Uinden Kiosk 12.06.2026 Brot 6,13 Soft 6,21 Robott - 0,76 MwSt 0,82 Summe 12,40",
       "predictedFields": {
@@ -1874,7 +1874,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1246.9,
+      "latencyMs": 1644.6,
       "quadDetected": false,
       "recognizedText": "Uinden Kiosk 12.06.2026 Brot 6,13 Soft 6,21 Robott - 0,76 MwSt 0,82 Summe 12,40",
       "predictedFields": {
@@ -1947,7 +1947,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1205.9,
+      "latencyMs": 1650.8,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 13.06.2026 Brot 7,26 Saft 6,32 MwSt 0,91 Summe 14,49",
       "predictedFields": {
@@ -2016,7 +2016,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1129.4,
+      "latencyMs": 1483.9,
       "quadDetected": false,
       "recognizedText": "Linden Kiosk 13.06.2026 Brot 7,26 Saft 6,32 MwSt 0,91 Summe 14,49",
       "predictedFields": {
@@ -2085,7 +2085,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1139.3,
+      "latencyMs": 1384.0,
       "quadDetected": false,
       "recognizedText": "Teele 04/10/2024 Dolte 410 Gleves 661 les Tax 0.64 Amount Due 11A43",
       "predictedFields": {
@@ -2150,7 +2150,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1260.2,
+      "latencyMs": 1528.4,
       "quadDetected": false,
       "recognizedText": "Teele 04/10/2024 Dolte 410 Gleves 661 les Tax 0.64 Amount Due 11A43",
       "predictedFields": {
@@ -2215,7 +2215,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1248.5,
+      "latencyMs": 1726.7,
       "quadDetected": true,
       "recognizedText": "Teele 04/11/2024 Bolte 5.91 Gleves 6.72 . aTax 073 Ameunt Due 12.76",
       "predictedFields": {
@@ -2288,7 +2288,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1070.4,
+      "latencyMs": 1431.4,
       "quadDetected": false,
       "recognizedText": "- % Toele 06/11/2028 Dolte 5.31 deves 6.72 SalesTax 073 Ameunt Due 12.76",
       "predictedFields": {
@@ -2357,7 +2357,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1118.3,
+      "latencyMs": 1459.9,
       "quadDetected": false,
       "recognizedText": "- e Teels 04/12/2026 Bette N Gleves Diseeunt -44 Salee Tax 082 Ameunt Due 13.30",
       "predictedFields": {
@@ -2417,7 +2417,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1275.6,
+      "latencyMs": 1646.9,
       "quadDetected": true,
       "recognizedText": "- Teele 04/12/2038 Belte Gleves 6.83 leeunt -08 Salee Tax 082 Ameunt Due 13.30",
       "predictedFields": {
@@ -2486,7 +2486,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1240.3,
+      "latencyMs": 1666.2,
       "quadDetected": false,
       "recognizedText": "- - . - - - - - - -",
       "predictedFields": {
@@ -2546,7 +2546,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1102.9,
+      "latencyMs": 1496.0,
       "quadDetected": false,
       "recognizedText": "- - - - - - - - - - - -",
       "predictedFields": {
@@ -2606,7 +2606,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1083.7,
+      "latencyMs": 1441.2,
       "quadDetected": false,
       "recognizedText": "Page Corner 8026- -08-10 Notebook 4.49 Penoll 7.83 Tax 0.84 Total 1296",
       "predictedFields": {
@@ -2675,7 +2675,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1246.1,
+      "latencyMs": 1629.6,
       "quadDetected": false,
       "recognizedText": "Page Corner 8026- -08-10 Notebook 4.49 Penoll 7.83 Tax 0.84 Total 1296",
       "predictedFields": {
@@ -2744,7 +2744,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1309.3,
+      "latencyMs": 1713.2,
       "quadDetected": true,
       "recognizedText": "Page Corner 2026-06-11 Notebook 5.62 Pencil 7.34 Tax 0.73 Total 13.69",
       "predictedFields": {
@@ -2813,7 +2813,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1079.1,
+      "latencyMs": 1421.6,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-11 Notebook 5.62 Pencil 7.34 Tax 0.73 Total 13.69",
       "predictedFields": {
@@ -2882,7 +2882,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1137.6,
+      "latencyMs": 1432.9,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-12 Notebook 6.75 Pencil 7.45 Discount -1.02 Tax 0.82 Total 14.00",
       "predictedFields": {
@@ -2951,7 +2951,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1277.2,
+      "latencyMs": 1657.5,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-12 Notebook 6.75 Pencil 7.45 Discount -1.02 Tax 0.82 Total 14.00",
       "predictedFields": {
@@ -3020,7 +3020,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1197.6,
+      "latencyMs": 1680.5,
       "quadDetected": true,
       "recognizedText": "Page Corner 2026-06-13 Notebook 7.88 Pencil 7.56 Tax 0.91 Total 16.35",
       "predictedFields": {
@@ -3089,7 +3089,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1072.0,
+      "latencyMs": 1524.1,
       "quadDetected": false,
       "recognizedText": "Page Corner 2028-06-13 Notebook 7.88 Pencil 7.56 Tax 0.91 Total 16.35",
       "predictedFields": {
@@ -3158,7 +3158,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1074.6,
+      "latencyMs": 1496.6,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 10.06.2026 Kuchen 4,80 Kaffee 7,85 MwSt 0,64 Summe 13,29",
       "predictedFields": {
@@ -3227,7 +3227,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1115.0,
+      "latencyMs": 1741.7,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 10.06.2026 Kuchen 4,80 Kaffee 7,85 MwSt 0,64 Summe 13,29",
       "predictedFields": {
@@ -3296,7 +3296,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1162.6,
+      "latencyMs": 1617.6,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 11.06.2026 Kuchen 5,93 Kaffee 7,96 MwSt 0,73 Summe 14,62",
       "predictedFields": {
@@ -3365,7 +3365,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1097.0,
+      "latencyMs": 1462.0,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 11.06.2026 Kuchen 5,93 Kaffee 7,96 MwSt 0,73 Summe 14,62",
       "predictedFields": {
@@ -3434,7 +3434,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1094.0,
+      "latencyMs": 1452.5,
       "quadDetected": false,
       "recognizedText": "Morgen Bockerel 12.06.2026 Kuchen 7,06 Keffee 8,07 Rebett -1,15 Ms 0.82 Summe 14,80",
       "predictedFields": {
@@ -3507,7 +3507,7 @@
           "fn": true
         }
       },
-      "latencyMs": 1242.5,
+      "latencyMs": 1628.8,
       "quadDetected": true,
       "recognizedText": "Morgen Bockerel 12.06.2026 Kuchen 7,06 Keffee 8,07 Robet -1,15 Wst 0,82 Summe 14,80",
       "predictedFields": {
@@ -3584,7 +3584,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1281.4,
+      "latencyMs": 1707.5,
       "quadDetected": true,
       "recognizedText": "Morgen Backerel 13.06.2026 Kuchen 8,19 Kaffee 8,18 MwSt 0,91 Summe 17,28",
       "predictedFields": {
@@ -3653,7 +3653,7 @@
           "fn": false
         }
       },
-      "latencyMs": 1139.7,
+      "latencyMs": 1504.5,
       "quadDetected": false,
       "recognizedText": "Morgen Backerel 13.06.2026 Kuchen 8,19 Kaffee 8,18 MwSt 0,91 Summe 17,28",
       "predictedFields": {

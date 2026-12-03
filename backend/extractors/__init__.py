@@ -10,6 +10,7 @@ from backend.extractors.base import Extractor, ExtractorError, reconcile_provena
 from backend.extractors.deterministic import DeterministicExtractor
 from backend.extractors.donut_extractor import DonutExtractor
 from backend.extractors.llm_extractor import DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_URL, LlmExtractor, is_llm_enabled
+from backend.model_assets import verify_donut_assets
 
 ExtractorName = Literal["deterministic", "donut", "llm"]
 EXTRACTORS: tuple[ExtractorName, ...] = ("deterministic", "donut", "llm")
@@ -50,13 +51,28 @@ def default_extractors() -> dict[str, Extractor]:
 
 
 def available_extractors(registry: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Summarize extractor availability for the capabilities endpoint."""
-    donut_ok = "donut" in registry if registry is not None else has_donut_runtime()
+    """Summarize extractor runtime and model readiness for capabilities and /health/ready."""
+    if registry is not None and "donut" in registry and not isinstance(registry["donut"], DonutExtractor):
+        donut_ready = True
+        donut_status = "ready"
+    elif registry is not None and "donut" not in registry:
+        donut_ready = False
+        donut_status = "runtime_unavailable"
+    else:
+        donut_info = verify_donut_assets(fast=True)
+        donut_ready = bool(donut_info["ready"])
+        donut_status = str(donut_info["status"])
     llm_ok = "llm" in registry if registry is not None else is_llm_enabled()
     return [
-        {"id": "deterministic", "available": True, "requiresOptIn": False},
-        {"id": "donut", "available": donut_ok, "requiresOptIn": False},
-        {"id": "llm", "available": llm_ok, "requiresOptIn": True},
+        {"id": "deterministic", "available": True, "ready": True, "status": "ready", "requiresOptIn": False},
+        {"id": "donut", "available": donut_ready, "ready": donut_ready, "status": donut_status, "requiresOptIn": False},
+        {
+            "id": "llm",
+            "available": llm_ok,
+            "ready": llm_ok,
+            "status": "ready" if llm_ok else "disabled",
+            "requiresOptIn": True,
+        },
     ]
 
 

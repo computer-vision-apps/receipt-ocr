@@ -180,7 +180,7 @@ p = psutil.Process(os.getpid())
 img = cv2.imread({str(sample_path)!r})
 t0 = perf_counter()
 if {engine_name!r} == "doctr":
-    eng = DoctrOcrEngine()
+    eng = DoctrOcrEngine(det_arch="db_resnet50", reco_arch="crnn_vgg16_bn")
 else:
     eng = DoctrOcrEngine(det_arch="fast_tiny", reco_arch="crnn_mobilenet_v3_small")
 eng.warmup()
@@ -212,7 +212,7 @@ print(json.dumps({{
 
 def make_engine(engine_name: str) -> Any:
     if engine_name == "doctr":
-        return DoctrOcrEngine()
+        return DoctrOcrEngine(det_arch="db_resnet50", reco_arch="crnn_vgg16_bn")
     if engine_name == "doctr-fast":
         return DoctrOcrEngine(det_arch="fast_tiny", reco_arch="crnn_mobilenet_v3_small")
     if engine_name == "paddleocr":
@@ -235,6 +235,8 @@ def evaluate_engine(
     cached_records = []
     subset = fixtures[:limit] if limit else fixtures
     mode_name = "corrected" if corrected else "raw"
+    timings_prep: list[float] = []
+    timings_ocr: list[float] = []
     for fixture in subset:
         img_path = dataset_root / fixture["path"]
         image = cv2.imread(str(img_path))
@@ -251,6 +253,7 @@ def evaluate_engine(
             ocr_img, matrix, _ = preprocess(image)
         else:
             ocr_img, matrix = image, np.eye(3)
+        t_prep = perf_counter()
         # Scale validLineBoxes to preview coordinates if resized.
         valid_boxes = [
             [round(b[0] * scale), round(b[1] * scale), max(1, round(b[2] * scale)), max(1, round(b[3] * scale))]
@@ -262,10 +265,17 @@ def evaluate_engine(
         except Exception as exc:  # noqa: BLE001
             tokens = []
             failure = str(exc)
-        latency_ms = round((perf_counter() - t0) * 1000, 1)
+        t_done = perf_counter()
+        prep_ms = round((t_prep - t0) * 1000, 1)
+        ocr_ms = round((t_done - t_prep) * 1000, 1)
+        latency_ms = round((t_done - t0) * 1000, 1)
+        timings_prep.append(prep_ms)
+        timings_ocr.append(ocr_ms)
 
-        scoped = filter_tokens_to_valid_regions(tokens, valid_boxes, matrix)
-        expect = " ".join(fixture["expectedText"].split())
+        expect = " ".join((fixture.get("expectedText") or "").split())
+        full_recognized = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(tokens))
+        full_recognized = " ".join(full_recognized.split())
+        scoped = filter_tokens_to_valid_regions(tokens, valid_boxes, matrix) if valid_boxes else tokens
         recognized = " ".join(" ".join(tok["text"] for tok in line) for line in token_lines(scoped))
         recognized = " ".join(recognized.split())
         prop = proposal(tokens, fixture["locale"])
@@ -275,10 +285,17 @@ def evaluate_engine(
         prec, rec, f1 = item_f1(truth["items"], pred["items"])
         row = {
             "id": fixture["id"],
-            "charEdits": edit_distance(expect, recognized),
+            "hasValidLineBoxes": bool(valid_boxes),
+            "charEdits": edit_distance(expect, recognized) if valid_boxes and expect else None,
+            "fullPageCharEdits": edit_distance(expect, full_recognized) if expect else None,
             "chars": len(expect),
-            "wordEdits": edit_distance(expect.split(), recognized.split()),
+            "wordEdits": edit_distance(expect.split(), recognized.split()) if valid_boxes and expect else None,
+            "fullPageWordEdits": edit_distance(expect.split(), full_recognized.split()) if expect else None,
             "words": len(expect.split()),
+            "merchantExact": truth.get("merchant") == pred.get("merchant")
+            if truth.get("merchant") is not None
+            else None,
+            "dateExact": truth.get("date") == pred.get("date") if truth.get("date") is not None else None,
             "totalExact": truth["total"] == pred["total"] if truth["total"] is not None else None,
             "taxExact": truth["tax"] == pred["tax"] if truth["tax"] is not None else None,
             "discountExact": truth["discount"] == pred["discount"] if truth["discount"] is not None else None,
@@ -286,6 +303,8 @@ def evaluate_engine(
             "itemRecall": rec,
             "itemF1": f1,
             "discrepancy": bool(prop["differenceMinor"]),
+            "prepMs": prep_ms,
+            "ocrMs": ocr_ms,
             "latencyMs": latency_ms,
             "failure": failure,
         }
@@ -294,11 +313,15 @@ def evaluate_engine(
             cached_records.append(
                 {
                     "id": fixture["id"],
+                    "prepMs": prep_ms,
+                    "ocrMs": ocr_ms,
                     "latencyMs": latency_ms,
                     "failure": failure,
                     "charEdits": row["charEdits"],
+                    "fullPageCharEdits": row["fullPageCharEdits"],
                     "chars": row["chars"],
                     "wordEdits": row["wordEdits"],
+                    "fullPageWordEdits": row["fullPageWordEdits"],
                     "words": row["words"],
                     "tokens": tokens,
                 }
@@ -310,6 +333,30 @@ def evaluate_engine(
         cache_file.write_text(json.dumps(cached_records, ensure_ascii=False), encoding="utf-8")
 
     timings = [r["latencyMs"] for r in rows]
+    scoped_rows = [r for r in rows if r["charEdits"] is not None and r["chars"]]
+    full_rows = [r for r in rows if r["fullPageCharEdits"] is not None and r["chars"]]
+    region_cer = (
+        round(sum(r["charEdits"] for r in scoped_rows) / max(1, sum(r["chars"] for r in scoped_rows)), 4)
+        if scoped_rows
+        else None
+    )
+    region_wer = (
+        round(sum(r["wordEdits"] for r in scoped_rows) / max(1, sum(r["words"] for r in scoped_rows)), 4)
+        if scoped_rows
+        else None
+    )
+    full_cer = (
+        round(sum(r["fullPageCharEdits"] for r in full_rows) / max(1, sum(r["chars"] for r in full_rows)), 4)
+        if full_rows
+        else None
+    )
+    full_wer = (
+        round(sum(r["fullPageWordEdits"] for r in full_rows) / max(1, sum(r["words"] for r in full_rows)), 4)
+        if full_rows
+        else None
+    )
+    merchant_hits = [r["merchantExact"] for r in rows if r["merchantExact"] is not None]
+    date_hits = [r["dateExact"] for r in rows if r["dateExact"] is not None]
     total_hits = [r["totalExact"] for r in rows if r["totalExact"] is not None]
     tax_hits = [r["taxExact"] for r in rows if r["taxExact"] is not None]
     disc_hits = [r["discountExact"] for r in rows if r["discountExact"] is not None]
@@ -323,12 +370,34 @@ def evaluate_engine(
         "mode": "corrected" if corrected else "raw",
         "receipts": len(rows),
         "failures": sum(1 for r in rows if r["failure"]),
-        "cer": round(sum(r["charEdits"] for r in rows) / max(1, sum(r["chars"] for r in rows)), 4),
-        "wer": round(sum(r["wordEdits"] for r in rows) / max(1, sum(r["words"] for r in rows)), 4),
-        "totalAccuracy": round(sum(1 for x in total_hits if x) / max(1, len(total_hits)), 4),
-        "taxExact": round(sum(1 for x in tax_hits if x) / max(1, len(tax_hits)), 4),
-        "discountExact": round(sum(1 for x in disc_hits if x) / max(1, len(disc_hits)), 4) if disc_hits else None,
+        "cer": region_cer if region_cer is not None else full_cer,
+        "wer": region_wer if region_wer is not None else full_wer,
+        "regionScopedCer": region_cer,
+        "regionScopedWer": region_wer,
+        "fullPageCer": full_cer,
+        "fullPageWer": full_wer,
+        "merchantAccuracy": round(sum(1 for x in merchant_hits if x) / len(merchant_hits), 4)
+        if merchant_hits
+        else None,
+        "merchantDenominator": len(merchant_hits),
+        "dateAccuracy": round(sum(1 for x in date_hits if x) / len(date_hits), 4) if date_hits else None,
+        "dateDenominator": len(date_hits),
+        "totalAccuracy": round(sum(1 for x in total_hits if x) / len(total_hits), 4) if total_hits else None,
+        "totalCorrect": sum(1 for x in total_hits if x),
+        "totalDenominator": len(total_hits),
+        "taxExact": round(sum(1 for x in tax_hits if x) / len(tax_hits), 4) if tax_hits else None,
+        "taxCorrect": sum(1 for x in tax_hits if x),
+        "taxDenominator": len(tax_hits),
+        "discountExact": round(sum(1 for x in disc_hits if x) / len(disc_hits), 4) if disc_hits else None,
+        "discountCorrect": sum(1 for x in disc_hits if x),
+        "discountDenominator": len(disc_hits),
         "itemF1": round(sum(r["itemF1"] for r in rows) / len(rows), 4),
+        "itemsDenominator": len(rows),
+        "prepP50Ms": round(median(timings_prep), 1),
+        "ocrP50Ms": round(median(timings_ocr), 1),
+        "ocrP95Ms": round(quantiles(timings_ocr, n=20, method="inclusive")[18], 1)
+        if len(timings_ocr) > 1
+        else timings_ocr[0],
         "warmP50Ms": round(median(timings), 1),
         "warmP95Ms": round(quantiles(timings, n=20, method="inclusive")[18], 1) if len(timings) > 1 else timings[0],
         **cold_stats,
@@ -338,8 +407,8 @@ def evaluate_engine(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--split", choices=("validation", "test"), default="test")
-    parser.add_argument("--engines", nargs="+", default=["tesseract", "doctr"])
+    parser.add_argument("--split", choices=("validation", "test", "blind_test"), default="test")
+    parser.add_argument("--engines", nargs="+", default=["doctr-fast", "doctr"])
     parser.add_argument("--modes", nargs="+", choices=("raw", "corrected"), default=["raw", "corrected"])
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--cache-dir", type=Path, default=None)
@@ -348,6 +417,12 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest_bytes = args.manifest.read_bytes()
+    sidecar = args.manifest.with_suffix(".sha256")
+    if sidecar.is_file():
+        expected_sha = sidecar.read_text(encoding="utf-8").strip().split()[0]
+        actual_sha = hashlib.sha256(manifest_bytes).hexdigest()
+        if actual_sha != expected_sha:
+            raise RuntimeError(f"Frozen manifest SHA-256 mismatch for {args.manifest}")
     manifest = json.loads(manifest_bytes)
     fixtures = [f for f in manifest["fixtures"] if f["split"] == args.split]
     if args.split == "validation":
@@ -378,11 +453,19 @@ def main() -> None:
         "dataset": manifest.get("dataset"),
         "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "split": args.split,
-        "platform": platform.platform(),
-        "python": platform.python_version(),
+        "hardware": {
+            "platform": platform.platform(),
+            "processor": platform.processor(),
+            "python": platform.python_version(),
+            "gpuUsed": False,
+        },
         "normalization": (
-            "Whitespace collapsed, case-sensitive; OCR tokens scoped to annotated valid_line word regions "
-            "(+12 px padding) because CORD v2 omits store_info and payment_info annotations."
+            "Whitespace collapsed, case-sensitive. Reports both oracle region-scoped CER/WER (tokens inside "
+            "annotated valid_line boxes + 12 px padding) and unfiltered full-page CER/WER against expectedText."
+        ),
+        "splitDisclosure": (
+            "CORD v2 test split was inspected during round-2 geometry and parser development (post-inspection "
+            "evaluation, not blind); see docs/dataset-register.md and evaluation/freeze_blind.py."
         ),
         "results": results,
     }

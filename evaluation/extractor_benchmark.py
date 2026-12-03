@@ -102,9 +102,15 @@ def score_extractor(
         rows.append(
             {
                 "id": fid,
+                "prepMs": float(cached.get("prepMs", 0.0)),
+                "ocrMs": float(cached.get("ocrMs", ocr_latency)),
                 "ocrLatencyMs": ocr_latency,
                 "extractorLatencyMs": ext_ms,
                 "totalLatencyMs": round(ocr_latency + ext_ms, 1),
+                "merchantExact": truth.get("merchant") == pred.get("merchant")
+                if truth.get("merchant") is not None
+                else None,
+                "dateExact": truth.get("date") == pred.get("date") if truth.get("date") is not None else None,
                 "totalExact": truth["total"] == pred["total"] if truth["total"] is not None else None,
                 "taxExact": truth["tax"] == pred["tax"] if truth["tax"] is not None else None,
                 "discountExact": truth["discount"] == pred["discount"] if truth["discount"] is not None else None,
@@ -126,8 +132,33 @@ def score_extractor(
     mem = proc.memory_info()
     peak_mib = round(getattr(mem, "peak_wset", mem.rss) / (1024 * 1024), 1)
     matched_ocr = [ocr_cache[f["id"]] for f in subset if ocr_cache and f["id"] in ocr_cache]
+    scoped_ocr = [c for c in matched_ocr if c.get("charEdits") is not None and c.get("chars")]
+    full_ocr = [c for c in matched_ocr if c.get("fullPageCharEdits") is not None and c.get("chars")]
+    region_cer = (
+        round(sum(c["charEdits"] for c in scoped_ocr) / max(1, sum(c["chars"] for c in scoped_ocr)), 4)
+        if scoped_ocr
+        else None
+    )
+    region_wer = (
+        round(sum(c["wordEdits"] for c in scoped_ocr) / max(1, sum(c["words"] for c in scoped_ocr)), 4)
+        if scoped_ocr
+        else None
+    )
+    full_cer = (
+        round(sum(c["fullPageCharEdits"] for c in full_ocr) / max(1, sum(c["chars"] for c in full_ocr)), 4)
+        if full_ocr
+        else None
+    )
+    full_wer = (
+        round(sum(c["fullPageWordEdits"] for c in full_ocr) / max(1, sum(c["words"] for c in full_ocr)), 4)
+        if full_ocr
+        else None
+    )
+    ocr_times = [r["ocrLatencyMs"] for r in rows]
     ext_times = [r["extractorLatencyMs"] for r in rows]
     tot_times = [r["totalLatencyMs"] for r in rows]
+    merchant_hits = [r["merchantExact"] for r in rows if r["merchantExact"] is not None]
+    date_hits = [r["dateExact"] for r in rows if r["dateExact"] is not None]
     total_hits = [r["totalExact"] for r in rows if r["totalExact"] is not None]
     tax_hits = [r["taxExact"] for r in rows if r["taxExact"] is not None]
     disc_hits = [r["discountExact"] for r in rows if r["discountExact"] is not None]
@@ -140,28 +171,42 @@ def score_extractor(
         "mode": mode,
         "extractor": extractor.name,
         "extractorVersion": extractor.version,
+        "inDomainTrained": extractor.name == "donut",
         "receipts": len(rows),
         "failures": sum(1 for r in rows if r["failure"]),
-        "cer": round(
-            sum(c.get("charEdits", 0) for c in matched_ocr) / max(1, sum(c.get("chars", 0) for c in matched_ocr)),
-            4,
-        )
-        if matched_ocr
+        "cer": region_cer if region_cer is not None else full_cer,
+        "wer": region_wer if region_wer is not None else full_wer,
+        "regionScopedCer": region_cer,
+        "regionScopedWer": region_wer,
+        "fullPageCer": full_cer,
+        "fullPageWer": full_wer,
+        "merchantAccuracy": round(sum(1 for x in merchant_hits if x) / len(merchant_hits), 4)
+        if merchant_hits
         else None,
-        "wer": round(
-            sum(c.get("wordEdits", 0) for c in matched_ocr) / max(1, sum(c.get("words", 0) for c in matched_ocr)),
-            4,
-        )
-        if matched_ocr
-        else None,
-        "totalAccuracy": round(sum(1 for x in total_hits if x) / max(1, len(total_hits)), 4),
-        "taxExact": round(sum(1 for x in tax_hits if x) / max(1, len(tax_hits)), 4),
-        "discountExact": round(sum(1 for x in disc_hits if x) / max(1, len(disc_hits)), 4) if disc_hits else None,
+        "merchantDenominator": len(merchant_hits),
+        "dateAccuracy": round(sum(1 for x in date_hits if x) / len(date_hits), 4) if date_hits else None,
+        "dateDenominator": len(date_hits),
+        "totalAccuracy": round(sum(1 for x in total_hits if x) / len(total_hits), 4) if total_hits else None,
+        "totalCorrect": sum(1 for x in total_hits if x),
+        "totalDenominator": len(total_hits),
+        "taxExact": round(sum(1 for x in tax_hits if x) / len(tax_hits), 4) if tax_hits else None,
+        "taxCorrect": sum(1 for x in tax_hits if x),
+        "taxDenominator": len(tax_hits),
+        "discountExact": round(sum(1 for x in disc_hits if x) / len(disc_hits), 4) if disc_hits else None,
+        "discountCorrect": sum(1 for x in disc_hits if x),
+        "discountDenominator": len(disc_hits),
         "itemPrecision": round(sum(r["itemPrecision"] for r in rows) / len(rows), 4),
         "itemRecall": round(sum(r["itemRecall"] for r in rows) / len(rows), 4),
         "itemF1": round(sum(r["itemF1"] for r in rows) / len(rows), 4),
+        "itemsDenominator": len(rows),
         "discrepancyShare": round(sum(1 for r in rows if r["discrepancy"]) / len(rows), 4),
         "unsupportedShare": round(sum(1 for r in rows if r["unsupported"]) / len(rows), 4),
+        "ocrP50Ms": round(median(ocr_times), 1) if matched_ocr else None,
+        "ocrP95Ms": (
+            round(quantiles(ocr_times, n=20, method="inclusive")[18], 1) if len(ocr_times) > 1 else ocr_times[0]
+        )
+        if matched_ocr
+        else None,
         "extractorP50Ms": round(median(ext_times), 1),
         "extractorP95Ms": round(quantiles(ext_times, n=20, method="inclusive")[18], 1)
         if len(ext_times) > 1
@@ -186,7 +231,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
-    parser.add_argument("--split", choices=("validation", "test"), default="test")
+    parser.add_argument("--split", choices=("validation", "test", "blind_test"), default="test")
     parser.add_argument("--ocr-specs", nargs="+", default=["doctr-fast_raw", "doctr-fast_corrected"])
     parser.add_argument("--extractors", nargs="+", default=["deterministic", "donut"])
     parser.add_argument("--ollama-model", default="gemma4:latest")

@@ -9,11 +9,12 @@ from typing import Any
 import cv2
 import numpy as np
 
+from backend.model_assets import verify_doctr_assets
 from backend.ocr.base import OcrEngineError, group_tokens_by_y
 
 
 class DoctrOcrEngine:
-    """Thread-safe, lazily loaded docTR OCR engine running in-process on CPU/GPU."""
+    """Thread-safe, lazily loaded docTR OCR engine running offline from verified local weights."""
 
     def __init__(
         self,
@@ -30,21 +31,53 @@ class DoctrOcrEngine:
         self._lock = threading.Lock()
         self._predictor: Any = None
 
+    def readiness(self, *, fast: bool = True) -> dict[str, Any]:
+        status = verify_doctr_assets(self.det_arch, self.reco_arch, fast=fast)
+        return {"engine": self.name, "version": self.version, **status}
+
     def warmup(self) -> None:
         with self._lock:
             if self._predictor is not None:
                 return
+            status = verify_doctr_assets(self.det_arch, self.reco_arch, fast=False)
+            if not status["ready"]:
+                code = {
+                    "runtime_unavailable": "ocr_unavailable",
+                    "missing_weights": "ocr_model_missing",
+                    "corrupt_weights": "ocr_model_corrupt",
+                }.get(status["status"], "ocr_unavailable")
+                raise OcrEngineError(code)
             try:
                 import torch
-                from doctr.models import ocr_predictor
+                from doctr.models import detection, ocr_predictor, recognition
+                from doctr.models.detection.fast import reparameterize
             except ImportError as exc:
                 raise OcrEngineError("ocr_unavailable") from exc
             if not torch.cuda.is_available():
                 torch.set_num_threads(max(1, min(4, torch.get_num_threads())))
+
+            det_model = detection.__dict__[self.det_arch](
+                pretrained=False,
+                pretrained_backbone=False,
+                assume_straight_pages=self.assume_straight_pages,
+            )
+            det_state = torch.load(status["paths"]["det"], map_location="cpu", weights_only=True)
+            det_model.load_state_dict(det_state)
+            if isinstance(det_model, detection.FAST):
+                det_model = reparameterize(det_model)
+
+            reco_model = recognition.__dict__[self.reco_arch](
+                pretrained=False,
+                pretrained_backbone=False,
+            )
+            reco_state = torch.load(status["paths"]["reco"], map_location="cpu", weights_only=True)
+            reco_model.load_state_dict(reco_state)
+
             self._predictor = ocr_predictor(
-                det_arch=self.det_arch,
-                reco_arch=self.reco_arch,
-                pretrained=True,
+                det_arch=det_model,
+                reco_arch=reco_model,
+                pretrained=False,
+                pretrained_backbone=False,
                 assume_straight_pages=self.assume_straight_pages,
             )
 
