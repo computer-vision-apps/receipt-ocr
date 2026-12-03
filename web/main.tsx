@@ -72,28 +72,27 @@ function App() {
     setActive(id);
   }
 
-  async function importReceipt(preset?: { url: string; locale: Locale }) {
+  async function importReceipt(preset?: { sampleId: string; locale: Locale }) {
     setError('');
     setAnnouncement('');
     setBusy(true);
     try {
-      let body: Blob | undefined = file;
-      if (preset) {
-        try {
-          const response = await fetch(preset.url);
-          if (!response.ok) throw new Error();
-          body = await response.blob();
-        } catch {
-          throw new Error('network');
-        }
-      }
-      if (!body || !body.size) throw new Error('empty_input');
-      if (body.size > MAX_BYTES) throw new Error('upload_limit');
       const format = preset ? preset.locale : locale;
       if (preset) setLocale(format);
-      const result = await api<{ documentId: string }>(`${documents}?locale=${format}&extractor=${extractor}`, {
-        method: 'POST', headers: { ...writeHeaders, 'Content-Type': 'application/octet-stream' }, body,
-      });
+      let result: { documentId: string };
+      if (preset) {
+        result = await api<{ documentId: string }>(
+          `${documents}?sample=${encodeURIComponent(preset.sampleId)}&locale=${format}&extractor=${extractor}`,
+          { method: 'POST', headers: writeHeaders },
+        );
+      } else {
+        const body: Blob | undefined = file;
+        if (!body || !body.size) throw new Error('empty_input');
+        if (body.size > MAX_BYTES) throw new Error('upload_limit');
+        result = await api<{ documentId: string }>(`${documents}?locale=${format}&extractor=${extractor}`, {
+          method: 'POST', headers: { ...writeHeaders, 'Content-Type': 'application/octet-stream' }, body,
+        });
+      }
       open(result.documentId);
       setFile(undefined);
       if (fileInput.current) fileInput.current.value = '';
@@ -143,6 +142,10 @@ function App() {
   }
 
   const demoMode = capabilities?.mode === 'demo';
+  const uploadsEnabled = !demoMode || capabilities?.demoUploadsEnabled === true;
+  const ocrReady = capabilities?.ocr ? capabilities.ocr.ready : true;
+  const donutExt = capabilities?.extractors.find(e => e.id === 'donut');
+  const donutNeedsWarmup = donutExt?.status === 'missing_weights' || donutExt?.status === 'corrupt_weights';
   const processing = !!active && (!receipt || receipt.status === 'processing') && !error;
   return <>
     <a className="skip" href="#workspace">{t('skip')}</a>
@@ -158,6 +161,10 @@ function App() {
         <h1 ref={heading} tabIndex={-1}>{t('workbench')}</h1>
         <p>{t('intro')}</p>
       </div>
+      {!ocrReady && <section className="notice error demo-banner" role="alert">
+        <strong>{t('ocrNotReadyTitle')}</strong>
+        <p>{t('ocrNotReadyBody', { status: capabilities?.ocr?.status ?? 'missing_weights' })}</p>
+      </section>}
       {demoMode && <section className="notice demo-banner" aria-label={t('demoBannerTitle')}>
         <div className="section-head">
           <div>
@@ -174,16 +181,18 @@ function App() {
           <section className="surface intake" aria-labelledby="intake-title">
             <h2 id="intake-title">{t('source')}</h2>
             <form onSubmit={submit}>
-              <fieldset disabled={busy || processing || dirty}>
-                <label htmlFor="receipt-file">{t('choose')}</label>
-                <input ref={fileInput} id="receipt-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf"
-                  aria-describedby="formats" onChange={event => setFile(event.target.files?.[0])} />
-                <input ref={cameraInput} id="receipt-camera" type="file" accept="image/*" capture="environment"
-                  className="visually-hidden" aria-label={t('camera')}
-                  onChange={event => setFile(event.target.files?.[0])} />
-                <button type="button" className="secondary" onClick={() => cameraInput.current?.click()}>{t('camera')}</button>
-                {file && <p className="helper">{t('selectedFile', { name: file.name })}</p>}
-                <p id="formats" className="helper">{t('formats')}</p>
+              <fieldset disabled={busy || processing || dirty || !ocrReady}>
+                {uploadsEnabled ? <>
+                  <label htmlFor="receipt-file">{t('choose')}</label>
+                  <input ref={fileInput} id="receipt-file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf"
+                    aria-describedby="formats" onChange={event => setFile(event.target.files?.[0])} />
+                  <input ref={cameraInput} id="receipt-camera" type="file" accept="image/*" capture="environment"
+                    className="visually-hidden" aria-label={t('camera')}
+                    onChange={event => setFile(event.target.files?.[0])} />
+                  <button type="button" className="secondary" onClick={() => cameraInput.current?.click()}>{t('camera')}</button>
+                  {file && <p className="helper">{t('selectedFile', { name: file.name })}</p>}
+                  <p id="formats" className="helper">{t('formats')}</p>
+                </> : <p className="helper">{t('demoSampleOnly')}</p>}
                 <label htmlFor="locale">{t('locale')}</label>
                 <select id="locale" value={locale} onChange={event => setLocale(event.target.value as Locale)}>
                   <option value="en-US">{t('localeUsd')}</option>
@@ -194,19 +203,21 @@ function App() {
                 <label htmlFor="extractor">{t('extractor')}</label>
                 <select id="extractor" value={extractor} onChange={event => setExtractor(event.target.value as ExtractorName)}>
                   <option value="deterministic">{t('extractorDeterministic')}</option>
-                  <option value="donut" disabled={capabilities ? !capabilities.extractors.find(e => e.id === 'donut')?.available : false}>{t('extractorDonut')}</option>
+                  <option value="donut" disabled={donutExt ? !donutExt.available : false}>{t('extractorDonut')}</option>
                   <option value="llm" disabled={!capabilities?.llmEnabled}>{t('extractorLlm')}</option>
                 </select>
-                <button type="submit" className="primary" disabled={!file}>{t('import')}</button>
-                <button type="button" className="secondary" onClick={() => void importReceipt({ url: '/samples/receipt.jpg', locale: 'en-US' })}>{t('sample')}</button>
+                {donutNeedsWarmup && <p className="helper">{t('donutNeedsWarmup')}</p>}
+                {uploadsEnabled && <button type="submit" className="primary" disabled={!file}>{t('import')}</button>}
+                <button type="button" className="secondary" onClick={() => void importReceipt({ sampleId: 'synthetic', locale: 'en-US' })}>{t('sample')}</button>
                 <div className="real-samples">
                   <label htmlFor="real-sample">{t('realSampleLabel')}</label>
                   <select id="real-sample" value={sampleId} onChange={event => setSampleId(event.target.value)}>
                     <option value="cord-bakery-01">{t('sampleBakery')}</option>
                     <option value="cord-cafe-02">{t('sampleCafe')}</option>
                     <option value="cord-mart-03">{t('sampleMart')}</option>
+                    <option value="cord-crease-04">{t('sampleCrease')}</option>
                   </select>
-                  <button type="button" className="secondary" onClick={() => void importReceipt({ url: `/samples/cord/${sampleId}`, locale: 'id-ID' })}>
+                  <button type="button" className="secondary" onClick={() => void importReceipt({ sampleId, locale: 'id-ID' })}>
                     {t('realSampleButton')}
                   </button>
                   <p className="helper">{t('sampleAttribution')}</p>

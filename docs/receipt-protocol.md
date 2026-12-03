@@ -1,57 +1,60 @@
-# Owner Receipt Capture and Redaction Protocol
+# Blind Mobile Receipt Capture & Redaction Protocol
 
-Use this protocol to collect 20–30 real receipts for real-world testing without exposing personal or payment data.
+Use this protocol to collect, redact, label, and freeze an untouched **blind evaluation set (`blind_test`)** of real phone receipt photos—keeping privacy protected and ensuring no tuning leaks into the evaluation split.
 
-## 1. Capture diversity checklist (20–30 photos)
+## 1. Capture Rules
 
-Collect receipts across varied stores (grocery, cafe, pharmacy, hardware, fuel) and include at least 4–5 captures in each condition:
+- **Distinct store visits:** Photograph physical paper receipts across varied store layouts (groceries, cafes, pharmacies, fuel, hardware) with no two photos from the same transaction, ideally grouped by `storeGroup` so future train/dev splits stay merchant-disjoint.
+- **Real lighting & framing diversity:** Include angled tabletop shots, subtle thermal fade, mild creases, and long receipts alongside flat scans.
+- **Include merchant & date fields:** Unlike `CORD v2` (`0/100` merchant/date labels), record real store names and printed ISO dates (`YYYY-MM-DD`) so end-to-end extraction on those fields is measured honestly.
 
-1. **Flat, well-lit:** Top-down in even daylight or soft indoor light, full receipt edges visible with a contrasting tabletop border.
-2. **Angled perspective:** Tilted 15–35 degrees relative to the camera so the receipt forms a clear trapezoid.
-3. **Crumpled or folded:** Creased thermal paper flattened lightly by hand without tearing text.
-4. **Shadowed or mixed lighting:** Cast phone/hand shadow or warm indoor tungsten lighting across part of the receipt.
-5. **Faded or low-contrast thermal ink:** Older or faint register prints where decimal dots or characters begin to fade.
+## 2. Privacy & EXIF Sanitization
 
-Save originals at standard phone JPEG or PNG resolution (keep file size under 8 MB and longest side under 5,000 px).
+Before storing images in `.local/owner-receipts/` (git-ignored):
 
-## 2. Mandatory redaction on your phone before transfer
+1. **Mask sensitive fields visually:** Paint opaque dark bars directly onto the image over card last-4/PAN digits, loyalty IDs, QR/barcodes tied to personal accounts, staff names, emails, phone numbers, and personal home addresses. Leave store merchant name, receipt date, item lines, tax, discount, and printed total readable.
+2. **Strip EXIF & GPS tags:** Re-save clean PNG/JPEG/WebP files with metadata stripped (`freeze_blind.py` rejects any image that still carries EXIF tags).
+3. **Never commit personal photos:** Keep `.local/owner-receipts/` and `.local/datasets/blind-v1/` local and git-ignored.
 
-Receipts commonly print names, loyalty IDs, street addresses, phone numbers, and partial card numbers. **Redact before copying photos off your phone:**
+## 3. Ground-Truth Label Format
 
-1. Open each photo in your phone's built-in photo editor.
-2. Draw opaque solid black rectangles (never blur, mosaic, or semi-transparent marker, which can sometimes be reversed) over:
-   - Cardholder name, loyalty member name, or signature;
-   - Last 4 card digits, authorization codes, IBANs, or barcodes/QR codes tied to an account;
-   - Home/delivery address, personal phone number, or email address;
-   - Cashier personal name if printed in full.
-3. Strip location/device EXIF metadata before transfer (for example, share/export with location metadata disabled, or run an EXIF stripper locally before placing files into `.local/owner-receipts/`).
-4. Keep the merchant name, date, line items, tax, discount, and total unredacted so ground truth can be scored.
-
-## 3. Ground-truth JSON format
-
-Store redacted images and labels outside Git in `.local/owner-receipts/` (for example `receipt-001.jpg` and `receipt-001.json`). Each label file uses exact minor units (`total`, `tax`, `discount`, item `amount` as integers — cents for USD/EUR/MYR, whole Rupiah for IDR):
+Create one matching `<id>.json` file beside each `<id>.png|.jpg|.webp` image, transcribed **independently by a human reviewer** reading only the raw image (never copied from Receipt Desk OCR output):
 
 ```json
 {
-  "id": "owner-001",
-  "storeGroup": "grocery-chain-a",
-  "condition": "angled",
+  "id": "blind-001",
+  "storeGroup": "store-01",
+  "condition": "angled_desk_warm_light",
   "locale": "en-US",
-  "currency": "USD",
+  "labelProvenance": "independent_human",
+  "expectedText": "FRESH MARKET 2026-11-15 MILK 4.29 TAX 0.34 TOTAL 4.63",
   "fields": {
-    "merchant": "Corner Grocer",
-    "date": "2026-11-28",
-    "tax": 64,
+    "merchant": "Fresh Market",
+    "date": "2026-11-15",
+    "tax": 34,
     "discount": null,
-    "total": 864,
+    "total": 463,
     "items": [
-      { "name": "Apples", "amount": 325 },
-      { "name": "Oat Milk", "amount": 475 }
+      { "name": "MILK", "amount": 429 }
     ]
   }
 }
 ```
 
-- Assign `storeGroup` consistently across captures from the same merchant/chain so splits never place the same store template in both development and test sets.
-- Check that `sum(item.amount) + (tax or 0) - (discount or 0) == total` matches the printed receipt; if the store itself printed a rounding difference, note it in `"notes"` rather than altering the printed total.
-- Keep `.local/owner-receipts/` out of Git unless every image is re-verified as redacted and explicitly approved for inclusion.
+- Numeric values (`tax`, `discount`, `total`, `amount`) must be integer **minor units** matching `locale` (`463` = `$4.63` in `en-US`; `88000` = `Rp 88.000` in `id-ID`).
+- `labelProvenance` must be `"independent_human"` (`freeze_blind.py` refuses `"author_draft"` by default).
+
+## 4. Freeze & Evaluate Once
+
+```powershell
+# 1. Verify no EXIF, no CORD/duplicate overlap, and freeze manifest + .sha256 sidecar:
+.\.venv\Scripts\python.exe -m evaluation.freeze_blind --input-dir .local/owner-receipts --out-dir .local/datasets/blind-v1
+
+# 2. Verify checksum integrity before running benchmarks:
+.\.venv\Scripts\python.exe -m evaluation.freeze_blind --verify-only .local/datasets/blind-v1/manifest.json
+
+# 3. Evaluate OCR + extractors strictly once without tuning on blind_test:
+.\.venv\Scripts\python.exe -m evaluation.ocr_benchmark --manifest .local/datasets/blind-v1/manifest.json --split blind_test --engines doctr-fast doctr --modes raw corrected
+```
+
+If an error or bug is discovered after running `blind_test`, fix code only and label any subsequent run clearly as post-inspection—never re-label or silently filter the frozen `.sha256` manifest.

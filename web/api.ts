@@ -5,10 +5,19 @@ export type Status = 'processing' | 'needs_review' | 'confirmed' | 'failed';
 export type Box = [number, number, number, number];
 export type View = 'original' | 'corrected';
 
+export interface OcrReadiness {
+  ready: boolean;
+  status: string;
+  engine?: string;
+  version?: string;
+}
+
 export interface Capabilities {
-  extractors: { id: ExtractorName; available: boolean; requiresOptIn: boolean }[];
+  ocr?: OcrReadiness;
+  extractors: { id: ExtractorName; available: boolean; ready?: boolean; status?: string; requiresOptIn: boolean }[];
   llmEnabled: boolean;
   mode: 'local' | 'demo';
+  demoUploadsEnabled?: boolean;
   demoTtlSeconds?: number | null;
   demoSamples?: { id: string; locale: Locale }[];
   locales: Locale[];

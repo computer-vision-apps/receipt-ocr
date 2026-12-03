@@ -420,12 +420,103 @@ def test_store_migrates_v1_database_to_v2():
         store = Store(db_path)
         store.initialize()
         with store.connect() as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         idr_id = store.create(b"idr", "id-ID")
         assert store.get(idr_id)["currency"] == "IDR"
         store.delete("doc-1")
         with store.connect() as db:
             assert db.execute("SELECT count(*) FROM ocr_runs WHERE document_id='doc-1'").fetchone()[0] == 0
+
+
+def test_store_v2_migration_and_owner_isolation():
+    from contextlib import closing
+    from time import time
+
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        db_path = Path(folder) / "v2.sqlite3"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.executescript(
+                """
+                CREATE TABLE documents (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL CHECK(owner = 'local'),
+                    source_hash TEXT NOT NULL,
+                    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE', 'id-ID', 'ms-MY')),
+                    status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0 CHECK(version BETWEEN 0 AND 40),
+                    error_code TEXT
+                );
+                CREATE TABLE ocr_runs (
+                    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+                    engine_version TEXT NOT NULL,
+                    preprocessing_version TEXT NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    pages TEXT NOT NULL,
+                    tokens TEXT NOT NULL
+                );
+                CREATE TABLE extracted_fields (
+                    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+                    proposal TEXT NOT NULL
+                );
+                CREATE TABLE user_corrections (
+                    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                    version INTEGER NOT NULL,
+                    actor TEXT NOT NULL CHECK(actor = 'local'),
+                    reviewed_at INTEGER NOT NULL,
+                    values_json TEXT NOT NULL,
+                    difference_minor INTEGER,
+                    accepted_discrepancy INTEGER NOT NULL CHECK(accepted_discrepancy IN (0, 1)),
+                    PRIMARY KEY(document_id, version)
+                );
+                INSERT INTO documents VALUES
+                    ('doc-v2', 'local', 'abc', 'en-US', 'needs_review', 1, 9999999999, 0, NULL);
+                INSERT INTO ocr_runs VALUES ('doc-v2', 'doctr', 'geo', 5.0, '[]', '[]');
+                INSERT INTO extracted_fields VALUES ('doc-v2', '{"values":{"merchant":"V2 Shop"}}');
+                PRAGMA user_version = 2;
+                """
+            )
+        store = Store(db_path, retention_seconds=60)
+        store.initialize()
+        with store.connect() as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+
+        doc_a = store.create(b"img-a", "en-US", owner="demo-a")
+        doc_b = store.create(b"img-b", "de-DE", owner="demo-b")
+        sample_fields = {
+            "values": {"merchant": "Shop", "date": None, "tax": None, "discount": None, "total": 100, "items": []}
+        }
+        pages = [{"page": 0, "width": 100, "height": 100}]
+        assert store.finish(doc_a, pages, [], sample_fields, 1.0, "v1", owner="demo-a")
+        assert store.finish(doc_b, pages, [], sample_fields, 1.0, "v1", owner="demo-b")
+        assert not store.finish(doc_b, [], [], sample_fields, 1.0, "v1", owner="demo-a")
+
+        assert [d["documentId"] for d in store.list(owner="demo-a")] == [doc_a]
+        assert [d["documentId"] for d in store.list(owner="demo-b")] == [doc_b]
+        for op in (
+            lambda: store.get(doc_a, owner="demo-b"),
+            lambda: store.review(doc_a, 0, sample_fields["values"], 0, False, owner="demo-b"),
+            lambda: store.delete(doc_a, owner="demo-b"),
+        ):
+            with pytest.raises(StoreError, match="not_found"):
+                op()
+
+        store.review(doc_a, 0, {**sample_fields["values"], "merchant": "Edited"}, 0, False, owner="demo-a")
+        with store.connect() as db:
+            actor = db.execute("SELECT actor FROM user_corrections WHERE document_id=?", (doc_a,)).fetchone()[0]
+            assert actor == "demo-a"
+
+        store.clear(owner="demo-a")
+        assert store.list(owner="demo-a") == []
+        assert [d["documentId"] for d in store.list(owner="demo-b")] == [doc_b]
+        assert store.get(doc_b, owner="demo-b")["documentId"] == doc_b
+        assert store.get("doc-v2", owner="local")["merchant"] == "V2 Shop"
+
+        with store.connect() as db:
+            db.execute("UPDATE documents SET expires_at=? WHERE id=?", (int(time()) - 5, doc_b))
+        store.expire()
+        assert store.list(owner="demo-b") == []
 
 
 def test_split_truth_and_checksums():

@@ -1,86 +1,72 @@
-# Receipt Desk Learning Guide
+# How Receipt Desk Works: Techniques, Math & Exercises
 
-Seven self-contained engineering modules grounded in Receipt Desk's code and real `naver-clova-ix/cord-v2` benchmark numbers. Pair each section with the hands-on stubs in [exercises/](../exercises/).
+This guide explains the computer vision, OCR evaluation, and fixed-point parsing ideas inside Receipt Desk using worked numeric examples verified directly against the codebase, followed by hands-on coding exercises in [`exercises/`](../exercises/).
 
----
+## 1. Perspective Rectification (Homography)
 
-## Topic 1 — Perspective Rectification, Homographies & Geometric Gating
+Receipts photographed on a desk are rarely axis-aligned rectangles. Given 4 ordered paper corners $(x_i, y_i)$ in the original image and a target rectangle of width $W$ and height $H$:
 
-- **Core idea:** Real smartphone photos capture receipts tilted on desks or held by hand. A `3x3` homography matrix maps 4 detected page corners to an axis-aligned rectangle, and its inverse maps OCR word boxes back onto the uncropped **Original** preview.
-- **Worked numbers from the codebase:**
-  - Unconstrained multi-strategy quad detection (`otsu_lab` + Canny) raised validation ROI recall from `27.5%` to `80.0%` (`0.8716` mean IoU), **yet doubled `docTR` CER from `7.22%` to `15.08%`** on the test split because aggressive 4-gon fits sliced border-clipped close-ups diagonally (`cord-validation-043`, `cord-test-074`).
-  - Tightening [_sane_quad](../backend/geometry.py#L40-L60) (opposite-side tilt divergence `<= 10°`, interior sides `>= 3`, solidity `>= 0.90`), removing harsh grayscale unsharp filtering (`1.4 / -0.4`), adding `1.04x` safety margin around auto quads, and restricting deskew to consensus central text lines (`|median| >= 1.5°`, `MAD <= 1.2°`) brought frozen test CER down to **`5.92%`** (faster than `raw` `6.43%` at `815 ms` vs `1,057 ms`) with `90.29%` mean IoU on detected quads.
-- **Coordinate check:** Given OCR box `[x, y, w, h]` on **Corrected**, [web/preview.tsx](../web/preview.tsx#L7-L17) solves `H * [px, py, 1]^T ~ [x, y, 1]^T` directly using the determinant of `H` (`originalToOcr`) rather than hardcoding image dimensions.
-- **Code & practice:** [backend/geometry.py](../backend/geometry.py), [web/preview.tsx](../web/preview.tsx), [exercises/geometry_homography.py](../exercises/geometry_homography.py).
+1. Target side lengths come from the widest top/bottom edges and tallest left/right edges:
+   - Suppose a `1000 x 1500` photo has corners `(120, 80)`, `(880, 110)`, `(920, 1410)`, `(80, 1380)`.
+   - Top edge length = $\sqrt{(880-120)^2 + (110-80)^2} = \sqrt{760^2 + 30^2} = 760.59\text{ px}$; bottom edge = $\sqrt{(920-80)^2 + (1410-1380)^2} = 840.54\text{ px}$ -> rectified width **$W = 841\text{ px}$**.
+   - Left edge = $1300.62\text{ px}$; right edge = $1300.62\text{ px}$ -> rectified height **$H = 1301\text{ px}$**.
+   - Original quadrilateral area (`cv2.contourArea`) = **`1,040,000 px²`** (`69.3%` of the `1,500,000 px²` frame), safely passing the `12%` minimum area guard in [`backend/geometry.py`](../backend/geometry.py).
+2. OpenCV `cv2.getPerspectiveTransform` solves the 8-DOF planar homography $H$ mapping corners to $(0, 0), (W-1, 0), (W-1, H-1), (0, H-1)$ and `cv2.warpPerspective` resamples pixels onto the upright grid, recording the `3x3` `originalToOcr` matrix so overlay boxes and manual corner edits map back cleanly (`invert_point` in [`evaluation/ocr_benchmark.py`](../evaluation/ocr_benchmark.py)).
 
----
+**Why automatic corners sometimes fail on CORD photos:** Thermal receipts often have blurred edges, curled bottoms, or dark wood textures that fragment Canny contours. On CORD `test` (`37/100` receipts with annotated corner polygons), auto-detection captures `16/37` (`43.24%` recall, `0.903` mean IoU when triggered) and falls back safely to the unwarped frame on ambiguous contours rather than cropping off prices.
 
-## Topic 2 — Integer Minor-Unit Money & Multi-Locale Separator Traps
+## 2. Character Error Rate (CER), Word Error Rate (WER) & Scoping
 
-- **Core idea:** Floating-point arithmetic introduces rounding drift (`8.64 * 100 != 864.0` in edge cases), and international receipts invert the roles of `,` and `.`.
-- **Worked numbers from the codebase:**
-  - `en-US` and `ms-MY` represent `$8.64` / `RM 8.64` as integer `864` minor units (cents/sen).
-  - `de-DE` parses `"8,64"` -> `864` EUR cents while rejecting ungrouped English dots.
-  - `id-ID` (`IDR`) operates with zero decimal minor units: `"45.000"`, `"45,000"`, and `"Rp 45.500"` all parse to `45000` / `45500`.
-  - **Real trap observed in `cord-v2`:** Receipts `cord-test-047` (`"63,000.00"`) and `cord-test-067` (`"Total. 9.500,00"`) use three-digit thousands separators *plus* two zero cents digits. Stripping punctuation blindly produces `6,300,000` (`100x` inflation) instead of `63,000` IDR!
-- **Code & practice:** [backend/domain.py](../backend/domain.py#L14-L165), [evaluation/prepare_cord.py](../evaluation/prepare_cord.py#L40-L69), [exercises/money_parsing.py](../exercises/money_parsing.py).
+OCR text quality is measured with Levenshtein edit distance normalized by reference length:
 
----
+$$\text{CER} = \frac{S_c + I_c + D_c}{N_{\text{chars}}}, \qquad \text{WER} = \frac{S_w + I_w + D_w}{N_{\text{words}}}$$
 
-## Topic 3 — Benchmarking OCR Engines Beyond CER: Latency, RAM & Downstream Accuracy
+**Worked example from the creased receipt failure (`samples/cord-crease-04.png`):**
+- Ground truth: `"TOTAL 88.000"` (`12` characters including space, `2` words).
+- OCR read: `"TOTAL 88.00"` (`11` characters, `2` words) because the vertical fold bisects the last `0`.
+- **CER** = $1 / 12 = \mathbf{8.33\%}$ (one character deletion `'0'`).
+- **WER** = $1 / 2 = \mathbf{50.0\%}$ (one word mismatch `'88.00'` vs. `'88.000'`).
 
-- **Core idea:** Character Error Rate alone hides speed, memory budgets, and formatting damage on decimal/thousands tokens.
-- **Worked numbers (100 frozen `cord-v2` test receipts, Windows 11 CPU):**
-  - `Tesseract.js` raw: `35.60%` CER, `59.34%` WER, **`18.95%`** total exact accuracy, `1,093 ms` p50, `110 MiB` peak RSS.
-  - `PaddleOCR` PP-OCRv4 (`mkldnn=False` on Windows CPU): `9.51%` CER, `60.00%` total accuracy, `4,745 ms` p50, `409 MiB` RAM.
-  - `docTR` (`db_resnet50 + crnn_vgg16_bn`) raw: `8.35%` CER, `62.11%` total accuracy, `2,395 ms` p50, `1,109 MiB` RAM.
-  - `docTR` (`fast_tiny + crnn_mobilenet_v3_small`) corrected: **`5.92%` CER**, **`63.16%` total accuracy**, **`815 ms` p50**, `866 MiB` RAM.
-- **Why scoping matters:** Because `cord-v2` drops `store_info` and `payment_info` annotations, evaluating unfiltered OCR output against `expectedText` penalizes genuine header reads. [evaluation/ocr_benchmark.py](../evaluation/ocr_benchmark.py#L56-L80) maps predicted boxes through `inv(originalToOcr)` into `valid_line` boxes (`+12 px` padding) for apples-to-apples CER/WER.
-- **Code:** [backend/ocr/doctr_engine.py](../backend/ocr/doctr_engine.py), [evaluation/ocr_benchmark.py](../evaluation/ocr_benchmark.py).
+Notice how one tiny character error can cause a huge financial error if downstream parsing relies purely on punctuation rules!
 
----
+**Oracle region scoping vs. full-page CER:** Because CORD v2 annotates line/menu/total boxes (`valid_line`) and intentionally omits store header/payment blocks (`store_info`, `payment_info`), Receipt Desk reports **both** metrics on CORD `test`:
+- **Region-scoped (`valid_line + 12 px`):** `docTR fast_tiny` corrected = `5.92%` CER / `17.47%` WER.
+- **Unfiltered full page:** `docTR fast_tiny` corrected = `20.00%` CER / `41.78%` WER (vs. `12.93%` / `26.06%` for `db_resnet50`), because `fast_tiny` detects more unannotated store-logo/payment words outside `valid_line` boxes.
 
-## Topic 4 — Rules vs Fine-Tuned End-to-End Models (`Donut`) vs Opt-In LLMs
+## 3. Fixed-Point Minor Units & Locale Parsing
 
-- **Core idea:** Regex rules break on multi-line headers, `Sub Total` vs `Grand Total`, and whitespace-split totals; domain-fine-tuned vision encoders excel on layout, while general LLMs trade speed/memory for flexibility.
-- **Worked numbers (same 100 `cord-v2` test receipts on `docTR-fast` corrected):**
-  - **Deterministic rules (`rules-v2`):** `63.16%` total acc, `0.514` item F1, `0.1 ms` extractor latency (`815 ms` E2E).
-  - **Local `Donut` (`donut-base-finetuned-cord-v2`):** **`95.79%`** total acc, **`100.0%`** tax exact, **`0.869`** item F1, `6,605 ms` extractor (`7,425 ms` E2E), `2,117 MiB` peak Python RAM.
-  - **Ollama `gemma4:latest` (text schema):** `86.32%` total acc, `48.78%` tax exact, `0.747` item F1, `9,741 ms` extractor (`10,539 ms` E2E), averaging `328.2` prompt / `94.7` completion tokens via external `9.6 GB` Ollama weights.
-- **Takeaway:** A compact fine-tuned receipt model beats a 10x larger general LLM on accuracy, tax, and item F1, *but* `Donut` predicts without OCR word boxes natively (`21%` of receipts carry at least one ungrounded field).
-- **Code:** [backend/extractors/](../backend/extractors/__init__.py), [evaluation/extractor_benchmark.py](../evaluation/extractor_benchmark.py).
+Financial fields must **never** be stored as IEEE-754 binary floats:
 
----
+- **Float representation trap:** In Python 3.13, `$19.99 * 100` evaluates to `1998.9999999999998`, so `int(19.99 * 100)` silently truncates to **`1998`** (losing 1 cent). Integer string parsing in [`backend/domain.py`](../backend/domain.py) avoids floats completely.
+- **Locale separator rules (`money()`):**
+  - `de-DE` (`EUR`): comma is decimal, dot is thousands -> `"8,64"` becomes `864` minor units (`€8.64`), and `"1.234,50"` becomes `123450`.
+  - `id-ID` (`IDR`, zero-decimal display in CORD): dot groups thousands unless a trailing two-digit `.dd` suffix looks like a decimal -> `"88.000"` parses as **`88000`** IDR, whereas `"88.00"` (read when the crease splits off the third zero!) parses as **`88`** IDR.
+- **Arithmetic invariant check (`difference()`):** On `cord-crease-04.png`, the four menu lines sum to `25000 + 28000 + 28000 + 7000 = 88000`. Comparing against extracted printed total `88` gives:
+  $$\text{differenceMinor} = 88 - 88000 = \mathbf{-87{,}912\text{ IDR}}$$
+  Surfacing this arithmetic gap in the review pane prevents silent export corruption until the human verifies `88000`.
 
-## Topic 5 — OCR Provenance Grounding & Prompt-Injection Defense
+## 4. Bag-of-Items F1 & Post-Inspection Discipline
 
-- **Core idea:** Never let an AI model invent receipt amounts silently or execute instructions printed inside a receipt.
-- **Defense controls in [backend/extractors/llm_extractor.py](../backend/extractors/llm_extractor.py) & [base.py](../backend/extractors/base.py):**
-  1. Masked OCR lines are framed inside `<untrusted_receipt_ocr>...</untrusted_receipt_ocr>`, capped at `8,000` chars, with zero tools, `temperature: 0`, explicit output cap (`<= 2,048` tokens), and zero retries.
-  2. Responses must conform to `RECEIPT_JSON_SCHEMA` (`additionalProperties: false`, explicit `required` keys — needed for reliable grammar enforcement on Ollama!) and Pydantic `ConfigDict(extra="forbid")`.
-  3. [reconcile_provenance](../backend/extractors/base.py#L103-L153) verifies every field and line item back against actual `docTR` OCR tokens. Any mismatch sets `"unsupported": true` on that field and renders the red badge `Unsupported in OCR (...) — verify scan` in [web/review.tsx](../web/review.tsx#L23-L35).
-- **Code & practice:** [tests/test_extractors.py](../tests/test_extractors.py), [exercises/provenance_grounding.py](../exercises/provenance_grounding.py).
+Line-item extraction evaluates predicted `(name, amount)` pairs without assuming identical ordering (`item_f1` in [`evaluation/ocr_benchmark.py`](../evaluation/ocr_benchmark.py)):
+- Suppose a receipt has `4` true items (`TP + FN = 4`) and a parser extracts `3` exact pairs (`TP = 3`, `FP = 0`):
+  - **Precision** = $3 / 3 = 1.00$, **Recall** = $3 / 4 = 0.75$, **F1** = $\frac{2 \times 1.00 \times 0.75}{1.00 + 0.75} = \mathbf{0.8571}$.
 
----
+**Important evaluation caveats in this repository:**
+1. **Post-inspection CORD tuning:** Geometry heuristics (`9eb0afb`) and IDR normalizers were refined after inspecting CORD validation samples and test example `cord-test-074`, so CORD `test` scores (`n=100`) are **post-inspection** results rather than an untouched blind holdout.
+2. **Program-derived CORD label artifacts:** `parse_cord_idr` in [`evaluation/prepare_cord.py`](../evaluation/prepare_cord.py) produced two `100x` ground-truth artifacts on `cord-test-047` (`"63,000.00"` -> `6300000`) and `cord-test-067` (`"9.500,00"` -> `950000`), kept unmodified in the frozen test split for reproducibility.
+3. **Why JPEG recompression altered `cord-crease-04`:** Re-encoding `cord-test-045.png` as lossy JPEG shifted sub-pixel crease contrast enough for `docTR` to read `88000`/`88100` instead of reproducing the real crease error `88`, so [`samples/cord-crease-04.png`](../samples/cord-crease-04.png) stays lossless PNG.
 
-## Topic 6 — Arithmetic Reconciliation, Optimistic Revisions & Failure Debugging
+## 5. Hands-On Exercises (`exercises/`)
 
-- **Core idea:** Automated parsing is always an unconfirmed draft; storage invariants and human confirmation prevent silent accounting corruption.
-- **Worked example (`cord-test-045` fold failure & Birch Market discrepancy):**
-  - Suppose `items = [25000, 28000, 28000, 7000]` (`sum = 88000`) while OCR splits `88. 000` across a crease so `total = 88`.
-  - [difference](../backend/domain.py#L222-L227) computes `88 - (88000 + 0 - 0) = -87912` IDR (`total_discrepancy`), refusing confirmation unless the user either fixes `total` or checks `acceptDiscrepancy`.
-  - [Store.review](../backend/store.py#L184-L210) verifies `row["version"] == edits.version` inside `BEGIN IMMEDIATE`, returning `409 version_conflict` if another tab already saved `version + 1`.
-  - Exports compute CSV cells through `csv_cell()` prefixing `'`, disabling spreadsheet injection from receipt merchant names (`=HYPERLINK(...)`).
-- **Code & practice:** [backend/store.py](../backend/store.py), [exercises/debug_cord_failure.py](../exercises/debug_cord_failure.py).
+All four exercises are runnable stubs excluded from the default `pytest` run (`pyproject.toml` sets `-m "not exercise"`). Run them explicitly with:
 
----
+```powershell
+.\.venv\Scripts\python.exe -m pytest -m exercise
+```
 
-## Topic 7 — Exposing ML Apps Safely: Demo Mode, Rate Limits & Containers
-
-- **Core idea:** Exposing an image/ML service on `0.0.0.0` introduces upload floods, resource exhaustion, stale private uploads, and host/CSRF spoofing.
-- **Worked stack in Receipt Desk:**
-  - Startup check in [backend/serve.py](../backend/serve.py): non-localhost binding raises `RuntimeError` unless `RECEIPT_MODE=demo`.
-  - Pre-decode [RateLimiter](../backend/app.py#L43-L68) checks `client_ip` **before** reading bytes, returning `429 Retry-After` and ignoring `X-Forwarded-For` unless `RECEIPT_TRUST_PROXY=1`.
-  - Streamed cap (`8 MB` / `12 s`), single-job `asyncio.Lock` concurrency gate, isolated decode worker (`cv2.setNumThreads(1)` + POSIX `RLIMIT_CPU=20s`), short `<= 30 min` demo TTL, and `DELETE /api/v1/session`.
-  - Multi-stage non-root `Dockerfile` (`UID 10001`), CPU lockfile hashes, and Compose memory/CPU caps (`2 GiB` / `2 CPU` sized from `866 MiB` measured `docTR` RSS).
-- **Code:** [backend/app.py](../backend/app.py), [Dockerfile](../Dockerfile), [docs/deploy.md](deploy.md).
+| Exercise File | Skill Practiced | What to Implement |
+| --- | --- | --- |
+| [`exercises/geometry_homography.py`](../exercises/geometry_homography.py) | Linear algebra & OpenCV warps | Order arbitrary 4-corner quads (`tl, tr, br, bl`) and compute aspect-preserving warp target sizes |
+| [`exercises/money_parsing.py`](../exercises/money_parsing.py) | Fixed-point parsing | Parse multi-locale strings cleanly into minor units without float arithmetic |
+| [`exercises/provenance_grounding.py`](../exercises/provenance_grounding.py) | Grounded AI verification | Match extracted field strings/amounts back to OCR word tokens and flag unsupported predictions |
+| [`exercises/debug_cord_failure.py`](../exercises/debug_cord_failure.py) | Failure analysis | Diagnose why `cord-test-045` / `cord-crease-04` drops trailing zeros and trigger the discrepancy alert |

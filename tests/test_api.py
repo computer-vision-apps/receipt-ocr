@@ -357,29 +357,394 @@ def test_demo_mode_limits_samples_session_and_bind_guard(monkeypatch):
             body = caps.json()
             assert body["mode"] == "demo"
             assert body["demoTtlSeconds"] == 1800
+            assert body["demoUploadsEnabled"] is False
             assert body["llmEnabled"] is False
+            assert {s["id"] for s in body["demoSamples"]} == {
+                "cord-bakery-01",
+                "cord-cafe-02",
+                "cord-mart-03",
+                "cord-crease-04",
+            }
 
             sample = client.get("/samples/cord/cord-cafe-02")
             assert sample.status_code == 200
             assert sample.headers["content-type"] == "image/jpeg"
+            crease = client.get("/samples/cord/cord-crease-04")
+            assert crease.status_code == 200
+            assert crease.headers["content-type"] == "image/png"
             assert client.get("/samples/cord/unknown").status_code == 404
 
             sample_bytes = FIXTURE.read_bytes()
-            r1 = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=sample_bytes)
-            r2 = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=sample_bytes)
+            denied_upload = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=sample_bytes)
+            assert denied_upload.status_code == 403
+            assert denied_upload.json()["detail"] == "uploads_disabled"
+
+            bad_sample = client.post("/api/v1/documents?sample=not-a-sample", headers=WRITE_HEADERS, content=b"")
+            assert bad_sample.status_code == 422
+            assert bad_sample.json()["detail"] == "invalid_sample"
+
+            # Rate limit is 2 per 60s; two sample creates exhaust it and the next call is throttled.
+            # Wait: the invalid_sample and uploads_disabled calls also consumed rate-limit quota above,
+            # so verify sample creation under a fresh demo client with uploads disabled by default.
+
+        app_samples = create_app(Path(folder), pipeline=StubPipeline(), mode="demo")
+        with TestClient(app_samples, base_url="https://demo.example.com") as sample_client:
+            r1 = sample_client.post("/api/v1/documents?sample=synthetic", headers=WRITE_HEADERS, content=b"")
+            r2 = sample_client.post(
+                "/api/v1/documents?sample=cord-crease-04&locale=id-ID",
+                headers=WRITE_HEADERS,
+                content=b"",
+            )
             assert r1.status_code == 202 and r2.status_code == 202
             # Spoofed X-Forwarded-For must NOT bypass pre-decode per-client rate limits when proxy is untrusted.
-            throttled = client.post(
-                "/api/v1/documents",
+            throttled = sample_client.post(
+                "/api/v1/documents?sample=synthetic",
                 headers={**WRITE_HEADERS, "X-Forwarded-For": "203.0.113.9"},
                 content=b"",
             )
             assert throttled.status_code == 429
             assert "Retry-After" in throttled.headers
 
-            cleared = client.delete("/api/v1/session", headers=WRITE_HEADERS)
+            cleared = sample_client.delete("/api/v1/session", headers=WRITE_HEADERS)
             assert cleared.status_code == 204
-            assert client.get("/api/v1/documents").json()["documents"] == []
+            assert sample_client.get("/api/v1/documents").json()["documents"] == []
+
+
+def test_demo_visitor_isolation_and_cookie_security(monkeypatch):
+    import json
+    import time
+
+    from backend.app import DEMO_COOKIE
+
+    monkeypatch.setenv("RECEIPT_SESSION_SECRET", "unit-test-secret-for-demo-cookies")
+    monkeypatch.setenv("RECEIPT_DEMO_RATE_LIMIT", "12")
+    monkeypatch.setenv("RECEIPT_DEMO_RATE_WINDOW", "60")
+
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        app = create_app(Path(folder), pipeline=StubPipeline(), mode="demo", demo_uploads=True)
+        with (
+            TestClient(app, base_url="https://demo.example.com") as alice,
+            TestClient(app, base_url="https://demo.example.com") as bob,
+        ):
+            caps_a = alice.get("/api/v1/capabilities")
+            assert caps_a.status_code == 200
+            assert caps_a.json()["demoUploadsEnabled"] is True
+            set_cookie = caps_a.headers.get("set-cookie", "")
+            assert DEMO_COOKIE in set_cookie
+            assert "HttpOnly" in set_cookie
+            assert "samesite=lax" in set_cookie.lower()
+            assert "Secure" in set_cookie
+
+            caps_b = bob.get("/api/v1/capabilities")
+            assert caps_b.status_code == 200
+            assert alice.cookies.get(DEMO_COOKIE) != bob.cookies.get(DEMO_COOKIE)
+
+            raw = FIXTURE.read_bytes()
+            doc_a = alice.post("/api/v1/documents", headers=WRITE_HEADERS, content=raw).json()["documentId"]
+            doc_b = bob.post("/api/v1/documents", headers=WRITE_HEADERS, content=raw).json()["documentId"]
+            for client, doc_id in ((alice, doc_a), (bob, doc_b)):
+                for _ in range(40):
+                    if client.get(f"/api/v1/documents/{doc_id}").json()["status"] == "needs_review":
+                        break
+                    time.sleep(0.02)
+
+            assert [d["documentId"] for d in alice.get("/api/v1/documents").json()["documents"]] == [doc_a]
+            assert [d["documentId"] for d in bob.get("/api/v1/documents").json()["documents"]] == [doc_b]
+
+            # Bob must receive 404 across every per-document endpoint for Alice's document.
+            assert bob.get(f"/api/v1/documents/{doc_a}").status_code == 404
+            assert bob.get(f"/api/v1/documents/{doc_a}/pages/0/original").status_code == 404
+            assert bob.get(f"/api/v1/documents/{doc_a}/pages/0/corrected").status_code == 404
+            assert (
+                bob.patch(
+                    f"/api/v1/documents/{doc_a}/review",
+                    headers=WRITE_HEADERS,
+                    content=json.dumps(
+                        {"version": 0, "merchant": "X", "total": "1.00", "items": [], "confirmed": True}
+                    ),
+                ).status_code
+                == 404
+            )
+            assert (
+                bob.post(
+                    f"/api/v1/documents/{doc_a}/corners",
+                    headers=WRITE_HEADERS,
+                    content=json.dumps({"corners": [[0, 0], [100, 0], [100, 100], [0, 100]]}),
+                ).status_code
+                == 404
+            )
+            assert bob.get(f"/api/v1/documents/{doc_a}/export").status_code == 404
+            assert bob.delete(f"/api/v1/documents/{doc_a}", headers=WRITE_HEADERS).status_code == 404
+
+            # Tampered or duplicate session cookies are rejected with 403 invalid_session.
+            tampered = alice.get(
+                "/api/v1/documents",
+                headers={"Cookie": f"{DEMO_COOKIE}=demo-00000000000000000000000000000000.{'0' * 64}"},
+            )
+            assert tampered.status_code == 403
+            assert tampered.json()["detail"] == "invalid_session"
+
+            dup_cookie = f"{DEMO_COOKIE}={alice.cookies.get(DEMO_COOKIE)}; {DEMO_COOKIE}={bob.cookies.get(DEMO_COOKIE)}"
+            duplicate = alice.get("/api/v1/documents", headers={"Cookie": dup_cookie})
+            assert duplicate.status_code == 403
+            assert duplicate.json()["detail"] == "invalid_session"
+
+            # Clearing Alice's session leaves Bob's database rows and PNG previews intact.
+            assert alice.delete("/api/v1/session", headers=WRITE_HEADERS).status_code == 204
+            assert alice.get("/api/v1/documents").json()["documents"] == []
+            assert bob.get(f"/api/v1/documents/{doc_b}").json()["previewAvailable"] is True
+            assert bob.get(f"/api/v1/documents/{doc_b}/pages/0/original").status_code == 200
+
+
+def test_readiness_warmup_missing_corrupt_and_offline_ocr(monkeypatch):
+    import socket
+    import urllib.request
+
+    import pytest
+
+    from backend import warmup
+    from backend.extractors import DonutExtractor
+    from backend.model_assets import (
+        DONUT_REVISION,
+        OCR_MODELS,
+        donut_snapshot_dir,
+        download_verified_file,
+    )
+    from backend.ocr.doctr_engine import DoctrOcrEngine
+    from backend.pipeline import Pipeline
+
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        tmp_dir = Path(folder)
+        monkeypatch.setenv("DOCTR_CACHE_DIR", str(tmp_dir / "doctr"))
+        monkeypatch.setenv("HF_HOME", str(tmp_dir / "hf"))
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+
+        with TestClient(
+            create_app(tmp_dir / "profile", pipeline=Pipeline(tmp_dir / "scratch")),
+            base_url="http://127.0.0.1",
+        ) as client:
+            ready_missing = client.get("/health/ready")
+            assert ready_missing.status_code == 503
+            assert ready_missing.json()["ocr"]["status"] == "missing_weights"
+
+            post_missing = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=FIXTURE.read_bytes())
+            assert post_missing.status_code == 503
+            assert post_missing.json()["detail"] == "ocr_model_missing"
+            assert warmup.main(["--check"]) == 1
+
+            # Corrupt one pinned docTR checkpoint and verify corrupt_weights handling.
+            models_dir = tmp_dir / "doctr" / "models"
+            models_dir.mkdir(parents=True, exist_ok=True)
+            (models_dir / OCR_MODELS["fast_tiny"]["filename"]).write_bytes(b"corrupt")
+            (models_dir / OCR_MODELS["crnn_mobilenet_v3_small"]["filename"]).write_bytes(b"corrupt")
+
+            ready_corrupt = client.get("/health/ready")
+            assert ready_corrupt.status_code == 503
+            assert ready_corrupt.json()["ocr"]["status"] == "corrupt_weights"
+            post_corrupt = client.post("/api/v1/documents", headers=WRITE_HEADERS, content=FIXTURE.read_bytes())
+            assert post_corrupt.status_code == 503
+            assert post_corrupt.json()["detail"] == "ocr_model_corrupt"
+
+        # Donut readiness gating without breaking base OCR readiness.
+        with TestClient(
+            create_app(
+                tmp_dir / "profile-donut",
+                pipeline=StubPipeline(),
+                extractors={"deterministic": lambda tokens, loc, image=None: {}, "donut": DonutExtractor()},
+            ),
+            base_url="http://127.0.0.1",
+        ) as client:
+            donut_missing = client.post(
+                "/api/v1/documents?extractor=donut",
+                headers=WRITE_HEADERS,
+                content=FIXTURE.read_bytes(),
+            )
+            assert donut_missing.status_code == 422
+            assert donut_missing.json()["detail"] == "donut_model_missing"
+
+            snap = donut_snapshot_dir()
+            snap.mkdir(parents=True, exist_ok=True)
+            for fname in (
+                "added_tokens.json",
+                "config.json",
+                "preprocessor_config.json",
+                "pytorch_model.bin",
+                "special_tokens_map.json",
+                "tokenizer.json",
+                "tokenizer_config.json",
+            ):
+                (snap / fname).write_text("bad", encoding="utf-8")
+            assert DONUT_REVISION in str(snap)
+            donut_corrupt = client.post(
+                "/api/v1/documents?extractor=donut",
+                headers=WRITE_HEADERS,
+                content=FIXTURE.read_bytes(),
+            )
+            assert donut_corrupt.status_code == 422
+            assert donut_corrupt.json()["detail"] == "donut_model_corrupt"
+
+        # HTTPS enforcement & SHA-256 rejection in download_verified_file.
+        with pytest.raises(ValueError, match="non-HTTPS"):
+            download_verified_file("http://example.com/model.pt", tmp_dir / "x.pt", 4, "0" * 64)
+
+        class GoodResp:
+            def __init__(self, payload: bytes):
+                self.payload = payload
+                self.offset = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self, n: int) -> bytes:
+                chunk = self.payload[self.offset : self.offset + n]
+                self.offset += len(chunk)
+                return chunk
+
+        import hashlib
+
+        from backend import model_assets
+
+        good_payload = b"ok12"
+        good_sha = hashlib.sha256(good_payload).hexdigest()
+        with monkeypatch.context() as mp:
+            mp.setattr(urllib.request, "urlopen", lambda *_a, **_k: GoodResp(good_payload))
+            good_target = tmp_dir / "good.pt"
+            assert download_verified_file("https://example.com/model.pt", good_target, 4, good_sha) == good_target
+            # Cached verified file returns immediately without calling urlopen.
+            mp.setattr(
+                urllib.request,
+                "urlopen",
+                lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("net")),
+            )
+            assert download_verified_file("https://example.com/model.pt", good_target, 4, good_sha) == good_target
+
+            mp.setattr(urllib.request, "urlopen", lambda *_a, **_k: GoodResp(b"wrong-bytes"))
+            with pytest.raises(RuntimeError, match="SHA-256 verification failed"):
+                download_verified_file("https://example.com/model.pt", tmp_dir / "bad.pt", 4, "0" * 64)
+            assert not (tmp_dir / "bad.pt.part").exists()
+
+            # Cover prepare_doctr_assets / prepare_donut_assets path assembly cleanly.
+            fetched: list[Path] = []
+            mp.setattr(model_assets, "download_verified_file", lambda _u, t, _s, _h: fetched.append(t) or t)
+            assert "fast_tiny" in model_assets.prepare_doctr_assets(("fast_tiny",))
+            snap_out = model_assets.prepare_donut_assets()
+            assert (snap_out.parent.parent / "refs" / "main").read_text(encoding="utf-8") == DONUT_REVISION
+            assert len(fetched) == 8
+
+            # Exercise warmup CLI orchestration (--all-ocr --include-donut) with mocked downloads/loads.
+            called: list[object] = []
+            mp.setattr(warmup, "prepare_doctr_assets", lambda arches: called.append(("doc", arches)))
+            mp.setattr(warmup, "prepare_donut_assets", lambda: called.append(("donut",)))
+            mp.setattr(warmup, "verify_doctr_assets", lambda *_a, **_k: {"ready": True, "status": "ready"})
+            mp.setattr(warmup, "verify_donut_assets", lambda **_k: {"ready": True, "status": "ready"})
+            mp.setattr(DoctrOcrEngine, "warmup", lambda self: called.append(("load_ocr",)))
+            mp.setattr(DonutExtractor, "warmup", lambda self: called.append(("load_donut",)))
+            assert warmup.main(["--all-ocr", "--include-donut"]) == 0
+            assert ("donut",) in called and ("load_ocr",) in called and ("load_donut",) in called
+
+    # Restore default local cache and verify offline OCR works with network sockets disabled.
+    monkeypatch.delenv("DOCTR_CACHE_DIR", raising=False)
+    monkeypatch.delenv("HF_HOME", raising=False)
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("Unexpected network call during offline OCR")
+
+    monkeypatch.setattr(socket, "create_connection", _no_network)
+    monkeypatch.setattr(urllib.request, "urlopen", _no_network)
+
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        import asyncio
+
+        import cv2
+
+        assert warmup.main(["--check", "--no-load"]) == 0
+        engine = DoctrOcrEngine()
+        assert engine.readiness()["ready"] is True
+        img = cv2.imread(str(FIXTURE))
+        tokens = engine.recognize_page(img, page_index=0)
+        assert tokens and any("text" in tok for tok in tokens)
+        pipe = Pipeline(Path(folder), engine=engine)
+        assert asyncio.run(pipe.run(FIXTURE.read_bytes()))
+        # DELETE /api/v1/session is disabled (404) outside demo mode.
+        with TestClient(create_app(Path(folder) / "local"), base_url="http://127.0.0.1") as local_client:
+            assert local_client.delete("/api/v1/session", headers=WRITE_HEADERS).status_code == 404
+
+
+def test_blind_freeze_and_lock_closure():
+    import hashlib
+    import io
+    import json
+
+    import pytest
+    from PIL import Image
+
+    from backend.ocr.doctr_engine import DoctrOcrEngine
+    from evaluation.freeze_blind import BlindFreezeError, freeze_blind_set, verify_frozen_manifest
+    from evaluation.ocr_benchmark import evaluate_engine, make_engine
+    from tools.lock_hashes import missing_transitive_packages
+
+    locks = [ROOT / "backend/requirements.lock.txt", ROOT / "backend/requirements-dev.lock.txt"]
+    assert missing_transitive_packages(locks) == []
+
+    with TemporaryDirectory(dir=ROOT / ".local") as folder:
+        tmp = Path(folder)
+        raw_dir = tmp / "raw"
+        out_dir = tmp / "blind"
+        raw_dir.mkdir()
+
+        # Image with EXIF must be rejected.
+        im = Image.new("RGB", (64, 64), color=(240, 240, 240))
+        exif = Image.Exif()
+        exif[0x010F] = "CameraMake"
+        im.save(raw_dir / "exif-01.jpg", format="JPEG", exif=exif.tobytes())
+        label = {
+            "id": "exif-01",
+            "locale": "en-US",
+            "labelProvenance": "independent_human",
+            "expectedText": "TOTAL 10.00",
+            "fields": {"merchant": "Cafe", "date": None, "tax": None, "discount": None, "total": 1000, "items": []},
+        }
+        (raw_dir / "exif-01.json").write_text(json.dumps(label), encoding="utf-8")
+        with pytest.raises(BlindFreezeError, match="EXIF"):
+            freeze_blind_set(raw_dir, out_dir / "bad1", cord_manifest=tmp / "none.json")
+
+        # Strip EXIF and reject author_draft by default.
+        (raw_dir / "exif-01.jpg").unlink()
+        clean_buf = io.BytesIO()
+        im.save(clean_buf, format="PNG")
+        (raw_dir / "blind-01.png").write_bytes(clean_buf.getvalue())
+        label["id"] = "blind-01"
+        label["labelProvenance"] = "author_draft"
+        (raw_dir / "exif-01.json").unlink()
+        (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
+        with pytest.raises(BlindFreezeError, match="Author-draft"):
+            freeze_blind_set(raw_dir, out_dir / "bad2", cord_manifest=tmp / "none.json")
+
+        # Freeze valid independent_human blind receipt and confirm immutability + OCR benchmark compatibility.
+        label["labelProvenance"] = "independent_human"
+        (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
+        frozen = freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=tmp / "none.json")
+        manifest = verify_frozen_manifest(frozen)
+        assert manifest["split"] == "blind_test"
+        assert manifest["frozen"] is True
+        assert manifest["provenanceCounts"]["independent_human"] == 1
+        assert hashlib.sha256(frozen.read_bytes()).hexdigest()
+
+        with pytest.raises(BlindFreezeError, match="overwrite"):
+            freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=tmp / "none.json")
+
+        frozen.write_text("{}", encoding="utf-8")
+        with pytest.raises(BlindFreezeError, match="tampered"):
+            verify_frozen_manifest(frozen)
+        assert isinstance(make_engine("doctr-fast"), DoctrOcrEngine)
+        summary = evaluate_engine("doctr-fast", manifest["fixtures"], out_dir / "ok", corrected=True)
+        assert summary["receipts"] == 1
+        assert summary["fullPageCer"] is not None
 
 
 

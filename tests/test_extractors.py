@@ -264,6 +264,34 @@ def test_donut_extractor_and_edge_cases(monkeypatch):
     assert res["extractor"]["name"] == "donut"
 
 
+def test_donut_warmup_checks_missing_and_corrupt_weights(monkeypatch, tmp_path):
+    from backend.model_assets import DONUT_REVISION, donut_snapshot_dir
+
+    hf_home = tmp_path / "hf"
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+
+    with pytest.raises(ExtractorError, match="donut_model_missing"):
+        DonutExtractor().warmup()
+
+    snap = donut_snapshot_dir()
+    snap.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "added_tokens.json",
+        "config.json",
+        "preprocessor_config.json",
+        "pytorch_model.bin",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    ):
+        (snap / name).write_text("tampered", encoding="utf-8")
+    assert DONUT_REVISION in str(snap)
+
+    with pytest.raises(ExtractorError, match="donut_model_corrupt"):
+        DonutExtractor().warmup()
+
+
 def test_llm_error_paths_and_split_token_provenance():
     tokens = [
         {"id": "t0", "page": 0, "line": [1, 1, 0], "text": "2026-06-10", "box": [10, 10, 80, 20], "confidence": 95.0},
