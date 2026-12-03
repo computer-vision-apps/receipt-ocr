@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libglib2.0-0 \
       libgomp1 \
       libsm6 \
+      libxcb1 \
       libxext6 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 appgroup \
@@ -39,7 +40,9 @@ COPY samples ./samples
 COPY evaluation/images/grocer-01.jpg ./evaluation/images/grocer-01.jpg
 COPY --from=frontend-builder /app/dist ./dist
 
+ARG WARMUP_OCR=0
 RUN mkdir -p /app/.local /app/.cache/doctr /app/.cache/huggingface \
+    && if [ "$WARMUP_OCR" = "1" ]; then python -m backend.warmup --no-load; fi \
     && chown -R appuser:appgroup /app
 
 USER 10001:10001
