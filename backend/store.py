@@ -15,6 +15,7 @@ from backend.pipeline import OCR_VERSION
 SCHEMA = Path(__file__).with_name("schema.sql")
 RETENTION_SECONDS = 24 * 60 * 60
 MAX_DOCUMENTS = 40
+MAX_TOTAL_DOCUMENTS = 400
 MAX_VERSIONS = 40
 
 
@@ -49,10 +50,13 @@ class Store:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA.read_text(encoding="utf-8") +
-                                 "\nPRAGMA user_version = 2;\nCOMMIT;")
+                                 "\nPRAGMA user_version = 3;\nCOMMIT;")
             elif version == 1:
                 self._migrate_v1_to_v2(db)
-            elif version != 2:
+                self._migrate_v2_to_v3(db)
+            elif version == 2:
+                self._migrate_v2_to_v3(db)
+            elif version != 3:
                 raise RuntimeError("Unsupported receipt database version")
             db.execute("UPDATE documents SET status='failed', error_code='interrupted' WHERE status='processing'")
         self.expire()
@@ -84,27 +88,71 @@ class Store:
             """
         )
 
+    @staticmethod
+    def _migrate_v2_to_v3(db):
+        db.executescript(
+            """
+            PRAGMA foreign_keys = OFF;
+            BEGIN IMMEDIATE;
+            CREATE TABLE documents_v3 (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL CHECK(length(owner) BETWEEN 1 AND 64),
+                source_hash TEXT NOT NULL,
+                locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE', 'id-ID', 'ms-MY')),
+                status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                version INTEGER NOT NULL DEFAULT 0 CHECK(version BETWEEN 0 AND 40),
+                error_code TEXT
+            );
+            INSERT INTO documents_v3 SELECT * FROM documents;
+            DROP TABLE documents;
+            ALTER TABLE documents_v3 RENAME TO documents;
+            CREATE INDEX IF NOT EXISTS document_expiry ON documents(expires_at);
+            CREATE INDEX IF NOT EXISTS document_owner_expiry ON documents(owner, expires_at);
+            CREATE TABLE user_corrections_v3 (
+                document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                version INTEGER NOT NULL,
+                actor TEXT NOT NULL CHECK(length(actor) BETWEEN 1 AND 64),
+                reviewed_at INTEGER NOT NULL,
+                values_json TEXT NOT NULL,
+                difference_minor INTEGER,
+                accepted_discrepancy INTEGER NOT NULL CHECK(accepted_discrepancy IN (0, 1)),
+                PRIMARY KEY(document_id, version)
+            );
+            INSERT INTO user_corrections_v3 SELECT * FROM user_corrections;
+            DROP TABLE user_corrections;
+            ALTER TABLE user_corrections_v3 RENAME TO user_corrections;
+            PRAGMA user_version = 3;
+            COMMIT;
+            PRAGMA foreign_keys = ON;
+            """
+        )
+
     def expire(self):
         with self.connect() as db:
-            db.execute("DELETE FROM documents WHERE owner='local' AND expires_at <= ?", (int(time()),))
+            db.execute("DELETE FROM documents WHERE expires_at <= ?", (int(time()),))
 
-    def create(self, raw, locale):
+    def create(self, raw, locale, *, owner="local"):
         document_id, now = str(uuid4()), int(time())
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("DELETE FROM documents WHERE owner='local' AND expires_at <= ?", (now,))
-            if db.execute("SELECT count(*) FROM documents WHERE owner='local'").fetchone()[0] >= MAX_DOCUMENTS:
+            db.execute("DELETE FROM documents WHERE expires_at <= ?", (now,))
+            owner_count = db.execute("SELECT count(*) FROM documents WHERE owner=?", (owner,)).fetchone()[0]
+            total_count = db.execute("SELECT count(*) FROM documents").fetchone()[0]
+            if owner_count >= MAX_DOCUMENTS or total_count >= MAX_TOTAL_DOCUMENTS:
                 raise StoreError("storage_limit")
             db.execute("INSERT INTO documents(id, owner, source_hash, locale, status, created_at, expires_at) "
-                       "VALUES (?, 'local', ?, ?, 'processing', ?, ?)",
-                       (document_id, hashlib.sha256(raw).hexdigest(), locale, now, now + self.retention_seconds))
+                       "VALUES (?, ?, ?, ?, 'processing', ?, ?)",
+                       (document_id, owner, hashlib.sha256(raw).hexdigest(), locale, now, now + self.retention_seconds))
         return document_id
 
-    def finish(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None):
+    def finish(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None,
+               owner="local"):
         with self.connect() as db:
             updated = db.execute("UPDATE documents SET status='needs_review' "
-                                 "WHERE id=? AND owner='local' AND status='processing' AND expires_at > ?",
-                                 (document_id, int(time())))
+                                 "WHERE id=? AND owner=? AND status='processing' AND expires_at > ?",
+                                 (document_id, owner, int(time())))
             if updated.rowcount != 1:
                 return False
             db.execute("INSERT INTO ocr_runs VALUES (?, ?, ?, ?, ?, ?)",
@@ -113,17 +161,18 @@ class Store:
             db.execute("INSERT INTO extracted_fields VALUES (?, ?)", (document_id, json_text(fields)))
         return True
 
-    def fail(self, document_id, code):
+    def fail(self, document_id, code, *, owner="local"):
         with self.connect() as db:
             db.execute("UPDATE documents SET status='failed', error_code=? "
-                       "WHERE id=? AND owner='local' AND status='processing'", (code, document_id))
+                       "WHERE id=? AND owner=? AND status='processing'", (code, document_id, owner))
 
-    def reprocess(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None):
+    def reprocess(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None,
+                  owner="local"):
         with self.connect() as db:
             updated = db.execute("UPDATE documents SET status='needs_review' "
-                                 "WHERE id=? AND owner='local' AND status IN ('needs_review', 'confirmed') "
+                                 "WHERE id=? AND owner=? AND status IN ('needs_review', 'confirmed') "
                                  "AND expires_at > ?",
-                                 (document_id, int(time())))
+                                 (document_id, owner, int(time())))
             if updated.rowcount != 1:
                 return False
             db.execute("UPDATE ocr_runs SET engine_version=?, preprocessing_version=?, latency_ms=?, pages=?, tokens=? "
@@ -133,14 +182,14 @@ class Store:
             db.execute("UPDATE extracted_fields SET proposal=? WHERE document_id=?", (json_text(fields), document_id))
         return True
 
-    def list(self):
+    def list(self, *, owner="local"):
         with self.connect() as db:
             rows = db.execute("""
                 SELECT d.*, f.proposal, c.values_json
                 FROM documents d LEFT JOIN extracted_fields f ON f.document_id=d.id
                 LEFT JOIN user_corrections c ON c.document_id=d.id AND c.version=d.version
-                WHERE d.owner='local' AND d.expires_at > ? ORDER BY d.created_at DESC, d.rowid DESC
-                """, (int(time()),))
+                WHERE d.owner=? AND d.expires_at > ? ORDER BY d.created_at DESC, d.rowid DESC
+                """, (owner, int(time())))
             return [self.summary(row) for row in rows]
 
     @staticmethod
@@ -153,7 +202,7 @@ class Store:
                 "createdAt": iso_time(row["created_at"]), "retentionExpiresAt": iso_time(row["expires_at"]),
                 "merchant": values["merchant"] if values else None}
 
-    def get(self, document_id):
+    def get(self, document_id, *, owner="local"):
         with self.connect() as db:
             db.execute("BEGIN")
             row = db.execute("""
@@ -162,8 +211,8 @@ class Store:
                 FROM documents d LEFT JOIN ocr_runs o ON o.document_id=d.id
                 LEFT JOIN extracted_fields f ON f.document_id=d.id
                 LEFT JOIN user_corrections c ON c.document_id=d.id AND c.version=d.version
-                WHERE d.id=? AND d.owner='local' AND d.expires_at > ?
-                """, (document_id, int(time()))).fetchone()
+                WHERE d.id=? AND d.owner=? AND d.expires_at > ?
+                """, (document_id, owner, int(time()))).fetchone()
             if not row:
                 raise StoreError("not_found")
             result = self.summary(row)
@@ -182,11 +231,11 @@ class Store:
                 )
             return result
 
-    def review(self, document_id, version, values, difference, accepted):
+    def review(self, document_id, version, values, difference, accepted, *, owner="local"):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status, version FROM documents WHERE id=? AND owner='local' AND expires_at > ?",
-                             (document_id, int(time()))).fetchone()
+            row = db.execute("SELECT status, version FROM documents WHERE id=? AND owner=? AND expires_at > ?",
+                             (document_id, owner, int(time()))).fetchone()
             if not row:
                 raise StoreError("not_found")
             if row["status"] not in {"needs_review", "confirmed"}:
@@ -196,24 +245,26 @@ class Store:
             if version == MAX_VERSIONS:
                 raise StoreError("version_limit")
             db.execute(
-                "INSERT INTO user_corrections VALUES (?, ?, 'local', ?, ?, ?, ?)",
+                "INSERT INTO user_corrections VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     document_id,
                     version + 1,
+                    owner,
                     int(time()),
                     json_text(values),
                     difference,
                     bool(difference and accepted),
                 ),
             )
-            db.execute("UPDATE documents SET version=?, status='confirmed' WHERE id=?", (version + 1, document_id))
+            db.execute("UPDATE documents SET version=?, status='confirmed' WHERE id=? AND owner=?",
+                       (version + 1, document_id, owner))
 
-    def delete(self, document_id):
+    def delete(self, document_id, *, owner="local"):
         with self.connect() as db:
-            result = db.execute("DELETE FROM documents WHERE id=? AND owner='local'", (document_id,))
+            result = db.execute("DELETE FROM documents WHERE id=? AND owner=?", (document_id, owner))
             if not result.rowcount:
                 raise StoreError("not_found")
 
-    def clear(self):
+    def clear(self, *, owner="local"):
         with self.connect() as db:
-            db.execute("DELETE FROM documents WHERE owner='local'")
+            db.execute("DELETE FROM documents WHERE owner=?", (owner,))
