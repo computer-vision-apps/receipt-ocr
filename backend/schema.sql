@@ -1,8 +1,8 @@
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
-    owner TEXT NOT NULL CHECK(owner = 'local'),
+    owner TEXT NOT NULL CHECK(length(owner) BETWEEN 1 AND 64),
     source_hash TEXT NOT NULL,
-    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE')),
+    locale TEXT NOT NULL CHECK(locale IN ('en-US', 'de-DE', 'id-ID', 'ms-MY')),
     status TEXT NOT NULL CHECK(status IN ('processing', 'needs_review', 'confirmed', 'failed')),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS documents (
     error_code TEXT
 );
 CREATE INDEX IF NOT EXISTS document_expiry ON documents(expires_at);
+CREATE INDEX IF NOT EXISTS document_owner_expiry ON documents(owner, expires_at);
 
 CREATE TABLE IF NOT EXISTS ocr_runs (
     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
@@ -28,7 +29,7 @@ CREATE TABLE IF NOT EXISTS extracted_fields (
 CREATE TABLE IF NOT EXISTS user_corrections (
     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
-    actor TEXT NOT NULL CHECK(actor = 'local'),
+    actor TEXT NOT NULL CHECK(length(actor) BETWEEN 1 AND 64),
     reviewed_at INTEGER NOT NULL,
     values_json TEXT NOT NULL,
     difference_minor INTEGER,

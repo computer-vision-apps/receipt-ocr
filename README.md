@@ -1,53 +1,88 @@
-# Intelligent Receipt & Document Understanding
+# Receipt Desk
 
-Receipt Desk is a local CV-05 workspace for turning redacted receipt scans into verified, structured data. It shows the original and corrected page beside parsed fields, and keeps the OCR word and its bounding box available while you edit a value.
+[![CI](https://github.com/computer-vision-apps/receipt-ocr/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Discrepancy review screenshot](docs/evidence/review-discrepancy.png) ? [Confirmed review at 320 px](docs/evidence/review-confirmed-320.png)
+Receipt Desk helps bookkeepers, auditors, and everyday expense trackers turn receipt photos and PDFs into verified, structured JSON or CSV—running corner straightening, `docTR` OCR, and field parsing on your own hardware with mandatory human confirmation.
 
-## Run locally
+![Receipt Desk reviewing a real CORD receipt photo](docs/evidence/demo.gif)
+*Loading a perspective-skewed receipt, inspecting OCR evidence overlays, verifying extracted amounts, and saving a confirmed review.*
 
-Use Windows x64 with Python 3.13 and Node 22.13 or newer. From the repository root in PowerShell:
+## What you can do
+
+- **Import scans, PDFs, or camera photos locally:** Accepts JPEG, PNG, static WebP, and 1–2 page PDFs (up to 8 MB, 6M pixels max, zero EXIF retention) or bundled synthetic and `CORD v2` test samples.
+- **Adjust perspective corners & re-read:** Automatic quadrilateral detection with interactive 4-corner keyboard and pointer overrides ([example UI](docs/evidence/ui/corner-editor.png)).
+- **Verify grounded values & fix discrepancies:** Every field cites matching OCR words and confidence; arithmetic mismatches (such as creased totals missing trailing zeros) block unconfirmed export until resolved ([crease walkthrough](docs/evidence/ui/crease-discrepancy.png)).
+- **Choose an extractor:** Fast rule-based parsing (`deterministic`, default), in-domain receipt transformer (`donut`, opt-in), or an opt-in schema-validated local LLM (`Ollama`).
+- **Export confirmed JSON or CSV & inspect readiness:** Versioned SQLite storage, formula-safe CSV cells, `GET /health/ready` weight checks, and an isolated sample-only public demo mode (`RECEIPT_MODE=demo`).
+
+## Quick start
+
+Requires Python 3.13 and Node 22+. In PowerShell from the repository root (`bash`: substitute `.venv/bin/python` for `.\.venv\Scripts\python.exe`):
 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r backend/requirements.lock.txt
+.\.venv\Scripts\python.exe -m backend.warmup
 npm ci --no-audit --no-fund
 npm run build
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8050 --no-proxy-headers --no-access-log
+.\.venv\Scripts\python.exe -m backend.serve
 ```
 
-Open [Receipt Desk](http://127.0.0.1:8050/) in Edge or another current Chromium browser. Confirm the service separately:
+Open `http://127.0.0.1:8050/`. `backend.warmup` downloads and SHA-256-verifies the pinned `docTR` weights (`fast_tiny` + `crnn_mobilenet_v3_small`, ~63 MB); runtime inference never downloads models automatically (`--include-donut` adds ~810 MB for optional local `Donut`). For container deployment, public demo configuration, and optional Ollama setup (`RECEIPT_LLM_ENABLED=1`), see [docs/deploy.md](docs/deploy.md).
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:8050/health/live
+## How it works
+
+Uploaded files or bundled samples flow through bounded streaming decoding (`Pillow` / `pypdfium2` / `OpenCV`), optional corner perspective rectification, offline `docTR` word recognition, structured extraction with regex masking for card/email/phone strings, and human review in SQLite before download.
+
+```mermaid
+flowchart LR
+  In["Upload, Camera, or Sample"] --> Media["Decode & Validate Bounds (8 MB / 2p)"]
+  Media --> Geo["Corner Rectification (OpenCV)"]
+  Geo --> OCR["Offline docTR OCR (SHA-256 Verified)"]
+  OCR --> Ext["Deterministic Rules / Donut / Opt-in Ollama"]
+  Ext --> Store["Masked SQLite Review vN + In-Memory Preview"]
+  Store --> Out["Human Verify -> Confirmed JSON / CSV"]
 ```
 
-Use Ctrl+C in the server terminal to stop it. `RECEIPT_PROFILE` selects a separate local profile by slug. This is a single-worker, single-operator loopback app.
+## Results
 
-## Import, confirm and export
+Measured on **2026-12-03** on Windows 11 CPU (`no GPU`, Python 3.13) on 100 real receipts from `naver-clova-ix/cord-v2` (CC BY 4.0 test split, `0` crashes):
 
-1. Choose a redacted JPEG, PNG, static WebP or PDF, select the receipt number format and choose **Import receipt**. **Try a synthetic receipt** loads the included fictional Birch Market sample.
-2. Switch between **Original** and **Corrected**. Activate an OCR evidence button to highlight the word on the page. **OCR words and positions** lists the recognized text, confidence and coordinates with a keyboard-accessible alternative to the overlay.
-3. Compare the editable values with the scan. The sample prints Apples 3.25, Oat Milk 4.75, tax 0.64 and a total of 8.64. The test-only acceptance suite injects the 8.84 OCR misread so you can reproduce the discrepancy even when ordinary OCR correctly reads 8.64.
-4. Verify the printed total, check the confirmation box and choose **Confirm and save**. Reconcile any remaining difference or explicitly accept it after checking the printed receipt.
-5. Download the confirmed record as JSON or CSV. **Delete receipt** removes the local document and its revision history. Downloaded copies are yours to manage.
+| Configuration | Region CER / WER | Full-Page CER / WER | Total (`n=95`) | Item F1 (`n=100`) | OCR / Ext / E2E p50 | Cold Start | Peak RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Tesseract.js` raw (archived baseline) | 35.60% / 59.34% | *n/a* | 18.95% (18/95) | 0.140 | *unsplit* | 717 ms | 110 MiB |
+| `PaddleOCR` (PP-OCRv4) raw + Rules | 9.51% / 30.94% | 14.81% / 36.49% | 60.00% (57/95) | 0.479 | 5,134 / 0.1 / 5,134 ms | 8,681 ms | 409 MiB |
+| `PaddleOCR` (PP-OCRv4) corrected + Rules | 8.90% / 30.69% | 14.09% / 36.16% | 58.95% (56/95) | 0.499 | 5,326 / 0.1 / 5,371 ms | 10,253 ms | 408 MiB |
+| `docTR` (`db_resnet50`) corrected + Rules | 6.94% / 16.81% | 12.93% / 26.06% | 65.26% (62/95) | 0.511 | 2,918 / 0.1 / 2,996 ms | 10,144 ms | 1,124 MiB |
+| **`docTR` (`fast_tiny`) corrected + Rules (default)** | **5.92% / 17.47%** | **20.00% / 41.78%** | **63.16% (60/95)** | **0.514** | **1,076 / 0.1 / 1,129 ms** | **8,085 ms** | **902 MiB** |
+| `docTR` (`fast_tiny`) corrected + **Local `Donut`**† | 5.92% / 17.47% | 20.00% / 41.78% | **95.79% (91/95)** | **0.869** | 1,129 / 5,723 / 6,865 ms | 8,085 ms + load | 2,176 MiB |
+| `docTR` (`fast_tiny`) corrected + Ollama `gemma4`‡ | 5.92% / 17.47% | 20.00% / 41.78% | 86.32% (82/95) | 0.747 | *archived* (5-doc: 9,730 / 10,539 ms) | — | 89 MiB + *daemon* |
 
-## Checks and experiments
+- **Metric & split disclosures:**
+  1. **Oracle region scoping vs. full page:** `Region CER/WER` evaluates only OCR tokens inside CORD `valid_line` boxes (`+12 px`), excluding unannotated headers/footers; `Full-Page CER/WER` compares every recognized token against `expectedText`.
+  2. **Post-inspection CORD evaluation:** Geometry parameters were tuned after inspecting CORD validation and `cord-test-074`, so CORD test metrics are **post-inspection** rather than blind. Fresh blind mobile receipts require human capture/labeling via [`evaluation/freeze_blind.py`](evaluation/freeze_blind.py) (`blind_test` currently `n = 0`).
+  3. **Denominators & parser artifacts:** On the 100 test receipts, CORD defines `95/100` totals, `41/100` tax, `9/100` discount, `100/100` line items, `37/100` corner polygons (`43.24%` geometry recall, `0.903` mean IoU), and `0/100` merchant/date labels. Two numeric IDR ground truths (`cord-test-047`, `cord-test-067`) carry a `100x` parsing artifact from `parse_cord_idr` (frozen test split left unmodified; noted cleanly in the dataset register).
+  4. **In-domain Donut & archived Ollama:** †`naver-clova-ix/donut-base-finetuned-cord-v2` was fine-tuned on CORD v2 (in-domain score, not unseen receipt generalization; OCR-free raw `Donut` gets the same `95.79%` but `100%` unsupported provenance). ‡Ollama failed to start in the final Windows verification sandbox (`Unable to init instance`), so the `n=100` score and 5-receipt timing sidecar are preserved from the prior identical-weights evaluation (`gemma4:latest` uses `~9.6 GB` on disk in its separate daemon process).
+- **Synthetic held-out baseline:** On 24 synthetic rendered receipts ([`evaluation/results.json`](evaluation/results.json)), corner correction lifts exact-field match from `77.78% -> 79.17%` on development (`n=12`) and `43.06% -> 51.39%` on held-out distorted templates (`n=12`).
 
-```powershell
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-npm run build
-npm run test:e2e
-.\.venv\Scripts\python.exe -m evaluation.compare
-```
+## Limitations
 
-The browser suite launches an isolated profile and uses locally installed Microsoft Edge. The comparison runs raw and corrected OCR on the same 24 [synthetic receipts](evaluation/manifest.json) across six templates. To rebuild the fixtures using the locked environment, run `.\.venv\Scripts\python.exe -m evaluation.generate`. The [architecture and case study](docs/architecture.md) describes the measures, limitations, failure checks and self-check questions.
+- **CPU memory & latency:** Default `docTR fast_tiny` needs ~902 MiB peak RAM (`~1.1 s` warm CPU, `~8.1 s` cold start); `Donut` raises peak RAM to `2.18 GiB` (`~6.9 s` E2E p50), making `512 MiB` free containers unsuitable.
+- **Unmeasured real merchant & date accuracy:** Neither CORD v2 (`0/100`) nor synthetic templates measure real storefront merchant/date extraction across varied camera receipts.
+- **Creased thermal prints & punctuation:** Vertical folds, faint dot-matrix ink, or cropped totals can still split `88.000` into `88` (`-87,912 IDR` discrepancy); see [failure gallery](docs/evidence/failures/README.md).
+- **Optional LLM caveats:** Opt-in `Ollama` requires an external daemon + `~9.6 GB` disk weights and is disabled unless explicitly enabled (`RECEIPT_LLM_ENABLED=1`; never enabled silently in demo mode).
 
-## Boundaries and licenses
+## Project layout, verification & credits
 
-Use redacted inputs. Uploads stay on this computer. Images go through worker pipes and are available in memory for up to 15 minutes, with up to three recent previews. SQLite retains OCR evidence and confirmed changes for 24 hours. Exports omit OCR text, images and source hashes and neutralize spreadsheet formulas in text cells. Review data may contain sensitive words if OCR misreads a pattern, so redact the image before import.
-
-The limit is 8 MiB, two PDF pages, 6 megapixels per page and 5,000 pixels per side. Supported monetary formats are USD with dot decimals and EUR with comma decimals. OCR uses an English recognition model for both formats. Arbitrary receipt layouts, languages, handwriting and document types need additional checks.
-
-Tesseract and its English trained data use Apache-2.0. The [Tesseract.js](https://github.com/naptha/tesseract.js) wrapper uses Apache-2.0 and the [npm language packaging](https://www.npmjs.com/package/@tesseract.js-data/eng) declares MIT for the package. The [architecture license inventory](docs/architecture.md#6-tools-and-license-inventory) links the OCR model, browser, Python and rendering dependencies. Synthetic receipt text and prices are fictional.
+- **Layout:** [`backend/`](backend/app.py) (FastAPI, SQLite v3 store, geometry, offline OCR/extractors) · [`web/`](web/main.tsx) (React/TypeScript UI) · [`public/`](public/receipt-ocr.model.json) (copy & locales) · [`samples/`](samples/ATTRIBUTION.md) (4 CORD samples) · [`evaluation/`](evaluation/ocr_benchmark.py) (benchmarks & blind freeze) · [`exercises/`](exercises/) (unsolved learning stubs).
+- **Checks:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m ruff check .
+  .\.venv\Scripts\python.exe -m mypy backend evaluation tools
+  .\.venv\Scripts\python.exe -m pytest --cov=backend
+  .\.venv\Scripts\python.exe -m pip check
+  .\.venv\Scripts\python.exe tools/lock_hashes.py --verify-closure backend/requirements.lock.txt backend/requirements-dev.lock.txt
+  npm run lint && npm run typecheck && npm run build && npm run test:e2e
+  ```
+- **Docs:** [User Guide](docs/user-guide.md) · [Architecture & API](docs/architecture.md) · [Deploy Guide](docs/deploy.md) · [Dataset & Model Register](docs/dataset-register.md) · [Learning & Exercises](docs/learning.md) · [Blind Receipt Protocol](docs/receipt-protocol.md) · [Verification Checks](docs/evidence/checks.md).
+- **License & attributions:** Application code is MIT ([LICENSE](LICENSE)). Bundled real samples and CORD v2 evaluation splits are from `naver-clova-ix/cord-v2` (CC BY 4.0); `docTR` weights are Apache-2.0; `Donut` weights are MIT. See [docs/dataset-register.md](docs/dataset-register.md).

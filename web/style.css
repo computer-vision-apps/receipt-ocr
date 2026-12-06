@@ -27,10 +27,6 @@
   h1, h2, h3, p { margin: 0; }
   p { line-height: 1.55; }
   [hidden] { display: none !important; }
-  .visually-hidden {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
-  }
 }
 @layer elements {
   fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
@@ -59,6 +55,9 @@
   .brand-mark i:last-child { width: 65%; }
   .local { margin-inline-start: auto; display: flex; align-items: center; gap: 7px; color: #ebe2fb; font-size: .82rem; }
   .local > span { width: 8px; height: 8px; border-radius: 50%; background: #a8e4c2; }
+  .local > span.demo-dot { background: #f2c36b; }
+  .demo-banner { margin-block-end: 20px; }
+  .real-samples { display: grid; gap: 6px; padding-block-start: 10px; border-block-start: 1px dashed var(--edge); margin-block-start: 6px; }
   main { padding-block: 36px 48px; }
   .intro { margin-block-end: 28px; }
   .intro h1 { font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.12; letter-spacing: -.055em; }
@@ -72,6 +71,11 @@
   .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 }
 @layer components {
+  .visually-hidden {
+    position: absolute; inset-block-start: 0; inset-inline-start: 0; width: 1px; min-width: 0;
+    height: 1px; min-height: 0; padding: 0; margin: 0; border: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   .skip { position: absolute; inset-block-start: 5px; inset-inline-start: 5px; transform: translateY(-150%);
     z-index: 1; background: #fff; padding: 12px; }
   .skip:focus { transform: translateY(0); }
@@ -114,8 +118,16 @@
     border: 1px solid transparent; font-size: .78rem; font-weight: 650; border-radius: 5px; }
   .segmented button[aria-pressed="true"] { background: #fff; color: var(--accent); border-color: var(--edge); }
   .preview-stage { min-height: 200px; background: #eeeaf4; padding: 16px; display: grid; place-items: center; }
-  .preview-stage canvas { max-width: 100%; max-height: 640px; object-fit: contain; width: auto; height: auto;
+  .canvas-frame { position: relative; display: inline-grid; place-items: center; max-width: 100%; }
+  .preview-stage canvas { display: block; max-width: 100%; max-height: 640px; object-fit: contain; width: auto; height: auto;
     box-shadow: 0 3px 10px #2c254128; border-radius: 3px; }
+  .quad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .quad-overlay polygon { fill: rgba(73, 49, 170, 0.14); stroke: #4931aa; stroke-width: 3; vector-effect: non-scaling-stroke; }
+  .corner-handle { position: absolute; width: 28px; height: 28px; padding: 0; border-radius: 50%;
+    transform: translate(-50%, -50%); background: #fff; border: 3px solid var(--accent);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .35); cursor: grab; touch-action: none; }
+  .corner-handle:active { cursor: grabbing; background: var(--soft); }
+  .corner-bar { padding: 0 14px 12px; display: grid; gap: 8px; }
   .preview-stage p { color: var(--muted); }
   .page-select { display: grid; gap: 6px; padding: 0 14px 12px; }
   .tokens { padding: 5px 14px 9px; }
@@ -137,10 +149,12 @@
   .field { display: grid; align-content: start; min-width: 0; gap: 5px; }
   .field-merchant, .field-total { grid-column: 1 / -1; }
   .field-total input { font-size: 1.2rem; font-weight: 650; }
-  .source, .no-source { font-size: .76rem; text-align: start; overflow-wrap: anywhere; }
+  .source, .no-source, .source-unsupported { font-size: .76rem; text-align: start; overflow-wrap: anywhere; }
   .source { justify-self: start; color: var(--accent); background: var(--soft); border: 1px solid transparent; border-radius: 5px;
     min-height: 30px; padding: 4px 6px; }
   .source[aria-pressed="true"] { border-color: var(--accent); }
+  .source-unsupported { justify-self: start; color: #731d36; background: #fcebf0; border: 1px solid #d99aab;
+    border-radius: 5px; padding: 4px 7px; font-weight: 600; }
   .no-source { color: var(--muted); }
   .line-items { border-block-start: 1px solid var(--edge); margin-block: 17px; padding-block-start: 11px; }
   .line-items legend { padding-inline-end: 6px; }
@@ -179,6 +193,7 @@
     .review, .intake, .history { padding: 13px; }
     .history ul { max-height: 180px; }
     .source, .segmented button { min-height: 44px; }
+    .corner-handle { width: 34px; height: 34px; }
     .preview-stage { padding: 10px; }
     .preview-stage canvas { max-height: 390px; }
   }

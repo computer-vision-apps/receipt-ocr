@@ -1,16 +1,17 @@
 """Short-lived worker for bounded untrusted image/PDF decoding and preprocessing."""
 
 import base64
-from contextlib import closing
-from io import BytesIO
+import contextlib
 import json
 import math
+import os
 import sys
+from contextlib import closing
+from io import BytesIO
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
-
 
 from backend.geometry import preprocess
 
@@ -91,14 +92,17 @@ def encoded_image(image):
     return {"data": base64.b64encode(data).decode("ascii"), "size": list(image.shape[:2][::-1])}
 
 
-def prepare(raw, corrected=True):
+def prepare(raw, corrected=True, corners=None):
     cv2.setNumThreads(1)
     result = []
-    for original in decode(raw):
+    for index, original in enumerate(decode(raw)):
         if max(original.shape[:2]) > PREVIEW_SIDE:
             scale = PREVIEW_SIDE / max(original.shape[:2])
             original = cv2.resize(original, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        image, transform, metrics = preprocess(original) if corrected else (original, np.eye(3), {})
+        page_corners = corners if index == 0 else None
+        image, transform, metrics = (
+            preprocess(original, corners=page_corners) if corrected else (original, np.eye(3), {})
+        )
         original_image = encoded_image(original)
         result.append({"original": original_image,
                        "corrected": encoded_image(image) if corrected else original_image,
@@ -106,12 +110,30 @@ def prepare(raw, corrected=True):
     return result
 
 
+def _apply_worker_cpu_limit():
+    with contextlib.suppress(ImportError, ValueError, OSError):
+        import resource
+
+        cpu_cap = max(5, min(60, int(os.getenv("RECEIPT_JOB_CPU_SECONDS", "20"))))
+        rlimit_fn = getattr(resource, "setrlimit", None)
+        rlimit_cpu = getattr(resource, "RLIMIT_CPU", None)
+        if callable(rlimit_fn) and rlimit_cpu is not None:
+            rlimit_fn(rlimit_cpu, (cpu_cap, cpu_cap))
+
+
 def main():
+    _apply_worker_cpu_limit()
     try:
+        corners = None
+        if "--corners" in sys.argv:
+            idx = sys.argv.index("--corners")
+            if idx + 1 >= len(sys.argv):
+                raise MediaError("invalid_corners")
+            corners = json.loads(sys.argv[idx + 1])
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
-        response = {"pages": prepare(raw, corrected="--raw" not in sys.argv)}
-    except MediaError as exc:
-        response = {"error": str(exc)}
+        response = {"pages": prepare(raw, corrected="--raw" not in sys.argv, corners=corners)}
+    except (MediaError, json.JSONDecodeError, ValueError) as exc:
+        response = {"error": str(exc) if isinstance(exc, MediaError) else "invalid_corners"}
     sys.stdout.buffer.write(json.dumps(response, separators=(",", ":")).encode("utf-8"))
 
 

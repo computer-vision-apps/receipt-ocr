@@ -23,10 +23,14 @@ interface Props {
 function Source({ source, selected, choose }: {
   source?: Evidence | null; selected: boolean; choose: (id: string) => void;
 }) {
-  return source ? <button type="button" className="source" aria-pressed={selected}
+  if (!source) return <span className="no-source">{t('noEvidence')}</span>;
+  if (source.unsupported) {
+    return <span className="source-unsupported">{t('unsupportedSource', { text: source.text })}</span>;
+  }
+  return <button type="button" className="source" aria-pressed={selected}
     onClick={() => choose(source.tokenIds.at(-1) ?? '')}>
     {t('sourceEvidence', { text: source.text, confidence: source.confidence })}
-  </button> : <span className="no-source">{t('noEvidence')}</span>;
+  </button>;
 }
 
 export function Review({ receipt, locked, select, chosen, saved, reload, remove, dirtyChanged }: Props) {
@@ -89,7 +93,10 @@ export function Review({ receipt, locked, select, chosen, saved, reload, remove,
   return <section className="surface review" aria-labelledby="review-title">
     <header className="section-head">
       <h2 id="review-title">{t('review')}</h2>
-      {receipt.version > 0 && <span className="version">{t('reviewedVersion', { version: receipt.version })}</span>}
+      <div className="actions">
+        {proposal?.extractor?.name && <span className="version">{t('extractedBy', { extractor: proposal.extractor.name })}</span>}
+        {receipt.version > 0 && <span className="version">{t('reviewedVersion', { version: receipt.version })}</span>}
+      </div>
     </header>
     <p className="helper">{t('reviewHelp')}</p>
     {!!discrepancy && <div className="notice" role="note">
