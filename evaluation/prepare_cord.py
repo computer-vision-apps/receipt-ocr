@@ -7,28 +7,17 @@ import hashlib
 import json
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pyarrow.parquet as pq
-from PIL import Image
 
 from evaluation.download_cord import CORD_V2_FILES, sha256_file
+from evaluation.fingerprint import dhash
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RAW = ROOT / ".local" / "datasets" / "cord-v2" / "raw"
 DEFAULT_OUT = ROOT / ".local" / "datasets" / "cord-v2"
-
-
-def dhash(image_bytes: bytes) -> str:
-    """Compute a 64-bit difference hash to check cross-split near-duplicate photos."""
-    with Image.open(BytesIO(image_bytes)) as img:
-        gray = np.asarray(img.convert("L").resize((9, 8), Image.Resampling.BILINEAR))
-    diff = gray[:, 1:] > gray[:, :-1]
-    bits = "".join("1" if val else "0" for val in diff.ravel())
-    return f"{int(bits, 2):016x}"
 
 
 def parse_cord_idr(raw: Any) -> int | None:

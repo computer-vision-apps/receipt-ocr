@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
-import sys
 from pathlib import Path
 from statistics import median, quantiles
 from time import perf_counter
@@ -19,11 +17,29 @@ import psutil
 from backend.extractors.deterministic import DeterministicExtractor
 from backend.extractors.donut_extractor import DonutExtractor
 from backend.extractors.llm_extractor import LlmExtractor
+from evaluation.blind_scoring import (
+    BLIND_SPLIT,
+    check_matching_pair,
+    encode_json,
+    load_blind_manifest,
+    load_merge_base,
+    publish_files,
+    read_ocr_cache,
+    refuse,
+    require_full_scoring,
+    resolve_cache_dir,
+    resolve_destinations,
+    sha256_hex,
+)
 from evaluation.ocr_benchmark import item_f1
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / ".local" / "datasets" / "cord-v2" / "manifest.json"
 DEFAULT_CACHE = ROOT / ".local" / "datasets" / "cord-v2" / "ocr_cache"
+DEFAULT_OUTPUT = ROOT / "evaluation" / "extractor_comparison.json"
+DEFAULT_ROWS = ROOT / ".local" / "extractor_rows.json"
+DEFAULT_BLIND_OUTPUT = ROOT / "evaluation" / "extractor_blind_comparison.json"
+DEFAULT_BLIND_ROWS = ROOT / ".local" / "extractor_blind_rows.json"
 
 
 def score_extractor(
@@ -222,37 +238,91 @@ def score_extractor(
     return summary, rows
 
 
-def _load_cache(cache_file: Path) -> dict[str, dict[str, Any]]:
-    records = json.loads(cache_file.read_text(encoding="utf-8"))
-    return {r["id"]: r for r in records}
+def _split_spec(spec: str) -> tuple[str, str]:
+    ocr_name, _, mode = spec.rpartition("_")
+    if not ocr_name or mode not in ("raw", "corrected"):
+        refuse(f"--ocr-specs entry {spec!r} must look like <engine>_raw or <engine>_corrected")
+    return ocr_name, mode
+
+
+def _load_caches(
+    specs: list[str], cache_dir: Path, split: str, manifest_sha: str, fixtures: list[dict[str, Any]]
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Every requested OCR cache, checked before any extractor runs; a missing or stale one refuses the run."""
+    for spec in specs:
+        _split_spec(spec)
+    return {
+        spec: read_ocr_cache(
+            cache_dir / f"{spec}.json", spec=spec, split=split, manifest_sha256=manifest_sha, fixtures=fixtures
+        )
+        for spec in specs
+    }
+
+
+def _merge_base(
+    merge: bool, output: Path, rows_output: Path, *, split: str, manifest_sha: str, receipts: int
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """The earlier summaries and rows a ``--merge`` run extends; refuse if they are not one matching pair."""
+    if not (merge and output.is_file()):
+        return [], {}
+    base = load_merge_base(output, split=split, manifest_sha256=manifest_sha, receipts=receipts)
+    check_matching_pair(base, output, rows_output)
+    rows: dict[str, list[dict[str, Any]]] = {}
+    if rows_output.is_file():
+        try:
+            rows = dict(json.loads(rows_output.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            refuse(f"cannot merge into {rows_output}: {exc}")
+    return list(base["results"]), rows
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="OCR results written by evaluation.ocr_benchmark; blind_test defaults to the shared blind cache, "
+        "other splits to the CORD cache",
+    )
     parser.add_argument("--split", choices=("validation", "test", "blind_test"), default="test")
     parser.add_argument("--ocr-specs", nargs="+", default=["doctr-fast_raw", "doctr-fast_corrected"])
     parser.add_argument("--extractors", nargs="+", default=["deterministic", "donut"])
     parser.add_argument("--ollama-model", default="gemma4:latest")
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--merge", action="store_true")
-    parser.add_argument("--output", type=Path, default=ROOT / "evaluation" / "extractor_comparison.json")
-    parser.add_argument("--rows-output", type=Path, default=ROOT / ".local" / "extractor_rows.json")
+    parser.add_argument("--merge", action="store_true", help="extend an earlier report scored from the same manifest")
+    parser.add_argument("--output", type=Path, default=None, help="blind_test defaults to the blind report")
+    parser.add_argument("--rows-output", type=Path, default=None, help="blind_test defaults to the blind rows file")
     args = parser.parse_args()
 
-    manifest_bytes = args.manifest.read_bytes()
-    manifest = json.loads(manifest_bytes)
+    if args.split == BLIND_SPLIT:
+        # The same verification as the OCR scorer: sidecar, manifest claims and every image hash.
+        manifest, manifest_bytes = load_blind_manifest(args.manifest)
+    else:
+        manifest_bytes = args.manifest.read_bytes()
+        manifest = json.loads(manifest_bytes)
+    manifest_sha = sha256_hex(manifest_bytes)
+    require_full_scoring(args.split, args.limit)
+    cache_dir = resolve_cache_dir(args.split, args.cache_dir, cord_default=DEFAULT_CACHE)
+    destinations = resolve_destinations(
+        args.split,
+        {"output": args.output, "rows-output": args.rows_output},
+        cord_defaults={"output": DEFAULT_OUTPUT, "rows-output": DEFAULT_ROWS},
+        blind_defaults={"output": DEFAULT_BLIND_OUTPUT, "rows-output": DEFAULT_BLIND_ROWS},
+        manifest_path=args.manifest,
+        cache_dir=cache_dir,
+    )
+    output, rows_output = destinations["output"], destinations["rows-output"]
     fixtures = [f for f in manifest["fixtures"] if f["split"] == args.split]
     if args.split == "validation":
         fixtures = [f for f in fixtures if not f.get("excludedFromTuning")]
 
-    summaries: list[dict[str, Any]] = []
-    all_rows: dict[str, list[dict[str, Any]]] = {}
-    if args.merge and args.output.is_file():
-        summaries = list(json.loads(args.output.read_text(encoding="utf-8")).get("results", []))
-    if args.merge and args.rows_output.is_file():
-        all_rows = dict(json.loads(args.rows_output.read_text(encoding="utf-8")))
+    scored_fixtures = fixtures[: args.limit] if args.limit else fixtures
+    caches = _load_caches(args.ocr_specs, cache_dir, args.split, manifest_sha, scored_fixtures)
+    summaries, all_rows = _merge_base(
+        args.merge, output, rows_output, split=args.split, manifest_sha=manifest_sha, receipts=len(fixtures)
+    )
 
     def _upsert(summary: dict[str, Any], key: str, rows: list[dict[str, Any]]) -> None:
         nonlocal summaries
@@ -285,13 +355,8 @@ def main() -> None:
         _upsert(summary, "none/raw/donut", rows)
         print(json.dumps(summary), flush=True)
 
-    for spec in args.ocr_specs:
-        cache_path = args.cache_dir / f"{spec}.json"
-        if not cache_path.is_file():
-            print(f"Skipping missing OCR cache: {cache_path}", file=sys.stderr)
-            continue
-        ocr_name, mode = spec.rsplit("_", 1)
-        cache = _load_cache(cache_path)
+    for spec, cache in caches.items():
+        ocr_name, mode = _split_spec(spec)
         for ext_name in args.extractors:
             if ext_name == "deterministic":
                 ext: Any = DeterministicExtractor()
@@ -321,18 +386,24 @@ def main() -> None:
             _upsert(summary, f"{ocr_name}/{mode}/{ext_name}", rows)
             print(json.dumps(summary), flush=True)
 
+    rows_bytes = encode_json(all_rows)
     payload = {
         "dataset": manifest.get("dataset"),
-        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "manifestSha256": manifest_sha,
         "split": args.split,
+        **(
+            {"labelProvenance": manifest["provenanceCounts"], "disjointFrom": manifest["disjointFrom"]}
+            if args.split == BLIND_SPLIT
+            else {}
+        ),
         "platform": platform.platform(),
         "python": platform.python_version(),
+        "rowsSha256": sha256_hex(rows_bytes),
         "results": summaries,
     }
-    args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    args.rows_output.parent.mkdir(parents=True, exist_ok=True)
-    args.rows_output.write_text(json.dumps(all_rows, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {args.output}")
+    # Rows first and the summary that names them last, so the pair is replaced together or not at all.
+    publish_files([(rows_output, rows_bytes), (output, encode_json(payload))])
+    print(f"Wrote {output}")
 
 
 if __name__ == "__main__":

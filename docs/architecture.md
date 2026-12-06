@@ -29,7 +29,7 @@ flowchart LR
 | Asset Manifest & Warmup | [`backend/model_assets.py`](../backend/model_assets.py), [`backend/warmup.py`](../backend/warmup.py) | Pinned model byte sizes + 64-char SHA-256 verification (`fast_tiny`, `crnn_mobilenet_v3_small`, `db_resnet50`, `crnn_vgg16_bn`, `Donut`) |
 | OCR & Extractors | [`backend/ocr/doctr_engine.py`](../backend/ocr/doctr_engine.py), [`backend/extractors/`](../backend/extractors/__init__.py) | Offline `docTR` loading, deterministic extractor, offline `Donut` VLM, opt-in local `Ollama` / `openai_compatible` extractor + OCR token reconciliation |
 | Web Frontend | [`web/`](../web/main.tsx), [`public/receipt-ocr.model.json`](../public/receipt-ocr.model.json) | Model-driven localized copy, missing-weight & demo banners, interactive 4-corner canvas editor, review validation & downloads |
-| Benchmarks & Freeze | [`evaluation/`](../evaluation/ocr_benchmark.py) | CORD v2 preparation (`prepare_cord.py`), OCR/extractor/geometry/synthetic benchmarks, blind-set SHA-256 freeze (`freeze_blind.py`) |
+| Benchmarks & Freeze | [`evaluation/`](../evaluation/ocr_benchmark.py) | CORD v2 preparation (`prepare_cord.py`), OCR/extractor/geometry/synthetic benchmarks, blind-set SHA-256 freeze (`freeze_blind.py`); the checks both blind scorers share (`blind_scoring.py`): freeze-bound OCR cache, merge identity, protected output paths, paired report/rows publication |
 
 ## Data Flow
 
@@ -110,7 +110,7 @@ Defaulting to `docTR fast_tiny` balances `~1.1 s` CPU median latency, `~902 MiB`
 
 ## Testing
 
-Pytest runs unit, schema-migration, cookie-isolation, missing/corrupt-weight, offline-network, and blind-freeze checks (`pytest --cov=backend`, default excludes `@pytest.mark.exercise` stubs); Edge/Chromium Playwright (`tests/browser.mjs`) covers full import, corner cancel/apply, `cord-crease-04` fix + JSON/CSV downloads, 320 px layout, axe accessibility audit, sample-only demo isolation across two contexts, and empty-cache `503` UI banner checks. See [`docs/evidence/checks.md`](evidence/checks.md).
+Pytest runs unit, schema-migration, cookie-isolation, missing/corrupt-weight, offline-network, blind-freeze, and blind-scoring checks (`pytest --cov=backend`, default excludes `@pytest.mark.exercise` stubs); Edge/Chromium Playwright (`tests/browser.mjs`) covers full import, corner cancel/apply, `cord-crease-04` fix + JSON/CSV downloads, 320 px layout, axe accessibility audit, sample-only demo isolation across two contexts, and empty-cache `503` UI banner checks. See [`docs/evidence/checks.md`](evidence/checks.md).
 
 ## Deployment
 

@@ -22,10 +22,23 @@ from backend.domain import proposal, token_lines
 from backend.geometry import preprocess
 from backend.ocr.base import OcrEngineError
 from backend.ocr.doctr_engine import DoctrOcrEngine
+from evaluation.blind_scoring import (
+    BLIND_SPLIT,
+    load_blind_manifest,
+    load_merge_base,
+    require_full_scoring,
+    resolve_cache_dir,
+    resolve_destinations,
+    sha256_hex,
+    write_json_atomic,
+    write_ocr_cache,
+)
 from evaluation.paddle_adapter import PaddleOcrWorkerEngine
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / ".local" / "datasets" / "cord-v2" / "manifest.json"
+DEFAULT_OUTPUT = ROOT / "evaluation" / "ocr_comparison.json"
+DEFAULT_BLIND_OUTPUT = ROOT / "evaluation" / "ocr_blind_comparison.json"
 
 
 def edit_distance(reference: Any, prediction: Any) -> int:
@@ -228,7 +241,9 @@ def evaluate_engine(
     corrected: bool,
     limit: int | None = None,
     cache_dir: Path | None = None,
+    cache_identity: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """Score one engine and mode; ``cache_identity`` (split, manifest_sha256) binds any cache it writes."""
     engine = make_engine(engine_name)
     engine.warmup()
     rows = []
@@ -313,6 +328,7 @@ def evaluate_engine(
             cached_records.append(
                 {
                     "id": fixture["id"],
+                    "imageSha256": fixture.get("sha256"),
                     "prepMs": prep_ms,
                     "ocrMs": ocr_ms,
                     "latencyMs": latency_ms,
@@ -328,9 +344,8 @@ def evaluate_engine(
             )
 
     if cache_dir is not None:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_file = cache_dir / f"{engine_name}_{mode_name}.json"
-        cache_file.write_text(json.dumps(cached_records, ensure_ascii=False), encoding="utf-8")
+        spec = f"{engine_name}_{mode_name}"
+        write_ocr_cache(cache_dir / f"{spec}.json", cached_records, spec=spec, **(cache_identity or {}))
 
     timings = [r["latencyMs"] for r in rows]
     scoped_rows = [r for r in rows if r["charEdits"] is not None and r["chars"]]
@@ -411,27 +426,48 @@ def main() -> None:
     parser.add_argument("--engines", nargs="+", default=["doctr-fast", "doctr"])
     parser.add_argument("--modes", nargs="+", choices=("raw", "corrected"), default=["raw", "corrected"])
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--cache-dir", type=Path, default=None)
-    parser.add_argument("--merge", action="store_true")
-    parser.add_argument("--output", type=Path, default=ROOT / "evaluation" / "ocr_comparison.json")
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="where OCR results are saved for evaluation.extractor_benchmark; blind_test defaults to the shared "
+        "blind cache, other splits save nothing unless given",
+    )
+    parser.add_argument("--merge", action="store_true", help="extend an earlier report scored from the same manifest")
+    parser.add_argument("--output", type=Path, default=None, help="blind_test defaults to ocr_blind_comparison.json")
     args = parser.parse_args()
 
-    manifest_bytes = args.manifest.read_bytes()
-    sidecar = args.manifest.with_suffix(".sha256")
-    if sidecar.is_file():
-        expected_sha = sidecar.read_text(encoding="utf-8").strip().split()[0]
-        actual_sha = hashlib.sha256(manifest_bytes).hexdigest()
-        if actual_sha != expected_sha:
-            raise RuntimeError(f"Frozen manifest SHA-256 mismatch for {args.manifest}")
-    manifest = json.loads(manifest_bytes)
+    if args.split == BLIND_SPLIT:
+        # A blind score is only evidence if the manifest, its sidecar and every image still match the freeze.
+        manifest, manifest_bytes = load_blind_manifest(args.manifest)
+    else:
+        manifest_bytes = args.manifest.read_bytes()
+        sidecar = args.manifest.with_suffix(".sha256")
+        if sidecar.is_file():
+            expected_sha = sidecar.read_text(encoding="utf-8").strip().split()[0]
+            actual_sha = hashlib.sha256(manifest_bytes).hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(f"Frozen manifest SHA-256 mismatch for {args.manifest}")
+        manifest = json.loads(manifest_bytes)
+    manifest_sha = sha256_hex(manifest_bytes)
+    require_full_scoring(args.split, args.limit)
+    cache_dir = resolve_cache_dir(args.split, args.cache_dir, cord_default=None)
+    output = resolve_destinations(
+        args.split,
+        {"output": args.output},
+        cord_defaults={"output": DEFAULT_OUTPUT},
+        blind_defaults={"output": DEFAULT_BLIND_OUTPUT},
+        manifest_path=args.manifest,
+        cache_dir=cache_dir,
+    )["output"]
     fixtures = [f for f in manifest["fixtures"] if f["split"] == args.split]
     if args.split == "validation":
         fixtures = [f for f in fixtures if not f.get("excludedFromTuning")]
 
     results = []
-    if args.merge and args.output.is_file():
-        existing = json.loads(args.output.read_text(encoding="utf-8"))
-        results = list(existing.get("results", []))
+    if args.merge and output.is_file():
+        base = load_merge_base(output, split=args.split, manifest_sha256=manifest_sha, receipts=len(fixtures))
+        results = list(base["results"])
 
     for engine_name in args.engines:
         for mode in args.modes:
@@ -443,7 +479,8 @@ def main() -> None:
                 args.manifest.parent,
                 corrected=(mode == "corrected"),
                 limit=args.limit,
-                cache_dir=args.cache_dir,
+                cache_dir=cache_dir,
+                cache_identity={"split": args.split, "manifest_sha256": manifest_sha},
             )
             results = [r for r in results if not (r["version"] == res["version"] and r["mode"] == res["mode"])]
             results.append(res)
@@ -451,8 +488,13 @@ def main() -> None:
 
     payload = {
         "dataset": manifest.get("dataset"),
-        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "manifestSha256": manifest_sha,
         "split": args.split,
+        **(
+            {"labelProvenance": manifest["provenanceCounts"], "disjointFrom": manifest["disjointFrom"]}
+            if args.split == "blind_test"
+            else {}
+        ),
         "hardware": {
             "platform": platform.platform(),
             "processor": platform.processor(),
@@ -469,8 +511,8 @@ def main() -> None:
         ),
         "results": results,
     }
-    args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {args.output}")
+    write_json_atomic(output, payload)
+    print(f"Wrote {output}")
 
 
 if __name__ == "__main__":

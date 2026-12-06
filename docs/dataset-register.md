@@ -28,7 +28,7 @@ Every dataset, bundled sample, and model checkpoint used by Receipt Desk is pinn
 
 ### Blind Real-Photo Evaluation (`blind_test`, currently `n = 0`)
 
-- **Tooling & protocol:** [`evaluation/freeze_blind.py`](../evaluation/freeze_blind.py) freezes EXIF-free, redacted user/reviewer camera photos with `labelProvenance: "independent_human"` into `.local/datasets/blind-v1/manifest.json` + `.sha256` sidecar and blocks duplicates/CORD overlap via SHA-256 + dhash. Currently **`0` frozen blind receipts** exist until mobile camera captures and independent human transcriptions are supplied ([docs/receipt-protocol.md](receipt-protocol.md)).
+- **Tooling & protocol:** [`evaluation/freeze_blind.py`](../evaluation/freeze_blind.py) freezes EXIF-free, redacted user/reviewer camera photos with `labelProvenance: "independent_human"` into `.local/datasets/blind-v1/manifest.json` + `.sha256` sidecar and blocks duplicates/CORD overlap via SHA-256 + dhash (it requires explicit provenance and a usable CORD comparison register, and verification and blind scoring re-hash every image). Currently **`0` frozen blind receipts** exist until mobile camera captures and independent human transcriptions are supplied ([docs/receipt-protocol.md](receipt-protocol.md)).
 
 ---
 

@@ -675,7 +675,7 @@ def test_readiness_warmup_missing_corrupt_and_offline_ocr(monkeypatch):
             assert local_client.delete("/api/v1/session", headers=WRITE_HEADERS).status_code == 404
 
 
-def test_blind_freeze_and_lock_closure():
+def test_blind_freeze_and_lock_closure(tmp_path):
     import hashlib
     import io
     import json
@@ -691,60 +691,62 @@ def test_blind_freeze_and_lock_closure():
     locks = [ROOT / "backend/requirements.lock.txt", ROOT / "backend/requirements-dev.lock.txt"]
     assert missing_transitive_packages(locks) == []
 
-    with TemporaryDirectory(dir=ROOT / ".local") as folder:
-        tmp = Path(folder)
-        raw_dir = tmp / "raw"
-        out_dir = tmp / "blind"
-        raw_dir.mkdir()
+    tmp = tmp_path
+    raw_dir = tmp / "raw"
+    out_dir = tmp / "blind"
+    raw_dir.mkdir()
+    # A comparison register is required to claim disjointness from CORD; this one holds unrelated fingerprints.
+    register = tmp / "cord-register.json"
+    register.write_text(json.dumps({"fixtures": [{"sha256": "0" * 64, "dhash": "1" * 16}]}), encoding="utf-8")
 
-        # Image with EXIF must be rejected.
-        im = Image.new("RGB", (64, 64), color=(240, 240, 240))
-        exif = Image.Exif()
-        exif[0x010F] = "CameraMake"
-        im.save(raw_dir / "exif-01.jpg", format="JPEG", exif=exif.tobytes())
-        label = {
-            "id": "exif-01",
-            "locale": "en-US",
-            "labelProvenance": "independent_human",
-            "expectedText": "TOTAL 10.00",
-            "fields": {"merchant": "Cafe", "date": None, "tax": None, "discount": None, "total": 1000, "items": []},
-        }
-        (raw_dir / "exif-01.json").write_text(json.dumps(label), encoding="utf-8")
-        with pytest.raises(BlindFreezeError, match="EXIF"):
-            freeze_blind_set(raw_dir, out_dir / "bad1", cord_manifest=tmp / "none.json")
+    # Image with EXIF must be rejected.
+    im = Image.new("RGB", (64, 64), color=(240, 240, 240))
+    exif = Image.Exif()
+    exif[0x010F] = "CameraMake"
+    im.save(raw_dir / "exif-01.jpg", format="JPEG", exif=exif.tobytes())
+    label = {
+        "id": "exif-01",
+        "locale": "en-US",
+        "labelProvenance": "independent_human",
+        "expectedText": "TOTAL 10.00",
+        "fields": {"merchant": "Cafe", "date": None, "tax": None, "discount": None, "total": 1000, "items": []},
+    }
+    (raw_dir / "exif-01.json").write_text(json.dumps(label), encoding="utf-8")
+    with pytest.raises(BlindFreezeError, match="EXIF"):
+        freeze_blind_set(raw_dir, out_dir / "bad1", cord_manifest=register)
 
-        # Strip EXIF and reject author_draft by default.
-        (raw_dir / "exif-01.jpg").unlink()
-        clean_buf = io.BytesIO()
-        im.save(clean_buf, format="PNG")
-        (raw_dir / "blind-01.png").write_bytes(clean_buf.getvalue())
-        label["id"] = "blind-01"
-        label["labelProvenance"] = "author_draft"
-        (raw_dir / "exif-01.json").unlink()
-        (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
-        with pytest.raises(BlindFreezeError, match="Author-draft"):
-            freeze_blind_set(raw_dir, out_dir / "bad2", cord_manifest=tmp / "none.json")
+    # Strip EXIF and reject author_draft by default.
+    (raw_dir / "exif-01.jpg").unlink()
+    clean_buf = io.BytesIO()
+    im.save(clean_buf, format="PNG")
+    (raw_dir / "blind-01.png").write_bytes(clean_buf.getvalue())
+    label["id"] = "blind-01"
+    label["labelProvenance"] = "author_draft"
+    (raw_dir / "exif-01.json").unlink()
+    (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
+    with pytest.raises(BlindFreezeError, match="Author-draft"):
+        freeze_blind_set(raw_dir, out_dir / "bad2", cord_manifest=register)
 
-        # Freeze valid independent_human blind receipt and confirm immutability + OCR benchmark compatibility.
-        label["labelProvenance"] = "independent_human"
-        (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
-        frozen = freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=tmp / "none.json")
-        manifest = verify_frozen_manifest(frozen)
-        assert manifest["split"] == "blind_test"
-        assert manifest["frozen"] is True
-        assert manifest["provenanceCounts"]["independent_human"] == 1
-        assert hashlib.sha256(frozen.read_bytes()).hexdigest()
+    # Freeze valid independent_human blind receipt and confirm immutability + OCR benchmark compatibility.
+    label["labelProvenance"] = "independent_human"
+    (raw_dir / "blind-01.json").write_text(json.dumps(label), encoding="utf-8")
+    frozen = freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=register)
+    manifest = verify_frozen_manifest(frozen)
+    assert manifest["split"] == "blind_test"
+    assert manifest["frozen"] is True
+    assert manifest["provenanceCounts"]["independent_human"] == 1
+    assert hashlib.sha256(frozen.read_bytes()).hexdigest()
 
-        with pytest.raises(BlindFreezeError, match="overwrite"):
-            freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=tmp / "none.json")
+    with pytest.raises(BlindFreezeError, match="overwrite"):
+        freeze_blind_set(raw_dir, out_dir / "ok", cord_manifest=register)
 
-        frozen.write_text("{}", encoding="utf-8")
-        with pytest.raises(BlindFreezeError, match="tampered"):
-            verify_frozen_manifest(frozen)
-        assert isinstance(make_engine("doctr-fast"), DoctrOcrEngine)
-        summary = evaluate_engine("doctr-fast", manifest["fixtures"], out_dir / "ok", corrected=True)
-        assert summary["receipts"] == 1
-        assert summary["fullPageCer"] is not None
+    frozen.write_text("{}", encoding="utf-8")
+    with pytest.raises(BlindFreezeError, match="tampered"):
+        verify_frozen_manifest(frozen)
+    assert isinstance(make_engine("doctr-fast"), DoctrOcrEngine)
+    summary = evaluate_engine("doctr-fast", manifest["fixtures"], out_dir / "ok", corrected=True)
+    assert summary["receipts"] == 1
+    assert summary["fullPageCer"] is not None
 
 
 
