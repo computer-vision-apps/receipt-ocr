@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from time import time
+from typing import NamedTuple
 from uuid import uuid4
 
 from backend.domain import LOCALES
@@ -21,6 +22,12 @@ MAX_VERSIONS = 40
 
 class StoreError(Exception):
     pass
+
+
+class Intake(NamedTuple):
+    document_id: str
+    status: str
+    created: bool
 
 
 def json_text(value):
@@ -56,8 +63,18 @@ class Store:
                 self._migrate_v2_to_v3(db)
             elif version == 2:
                 self._migrate_v2_to_v3(db)
-            elif version != 3:
+            elif version not in {3, 4}:
                 raise RuntimeError("Unsupported receipt database version")
+            if version < 4:
+                db.executescript("""
+                    BEGIN IMMEDIATE;
+                    ALTER TABLE documents ADD COLUMN operation_id TEXT;
+                    ALTER TABLE documents ADD COLUMN request_hash TEXT;
+                    CREATE UNIQUE INDEX document_operation ON documents(operation_id)
+                        WHERE operation_id IS NOT NULL;
+                    PRAGMA user_version = 4;
+                    COMMIT;
+                """)
             db.execute("UPDATE documents SET status='failed', error_code='interrupted' WHERE status='processing'")
         self.expire()
 
@@ -133,19 +150,48 @@ class Store:
         with self.connect() as db:
             db.execute("DELETE FROM documents WHERE expires_at <= ?", (int(time()),))
 
+    @staticmethod
+    def _operation(db, operation_id, now):
+        return db.execute("SELECT id, owner, status, request_hash FROM documents "
+                          "WHERE operation_id=? AND expires_at > ?", (operation_id, now)).fetchone()
+
+    @staticmethod
+    def _replay(row, owner, request_hash):
+        if row["owner"] != owner or row["request_hash"] != request_hash:
+            raise StoreError("import_conflict")
+        return Intake(row["id"], row["status"], False)
+
+    def recover_import(self, operation_id, *, owner):
+        with self.connect() as db:
+            row = self._operation(db, operation_id, int(time()))
+            if row is None or row["owner"] != owner:
+                raise StoreError("not_found")
+            return Intake(row["id"], row["status"], False)
+
     def create(self, raw, locale, *, owner="local"):
+        return self.reserve_import(hashlib.sha256(raw).hexdigest(), locale, owner=owner).document_id
+
+    def reserve_import(self, source_hash, locale, *, owner, operation=None, admit=True):
         document_id, now = str(uuid4()), int(time())
+        operation_id, request_hash = operation or (None, None)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if operation_id:
+                existing = self._operation(db, operation_id, now)
+                if existing is not None:
+                    return self._replay(existing, owner, request_hash)
+            if not admit:
+                raise StoreError("busy")
             db.execute("DELETE FROM documents WHERE expires_at <= ?", (now,))
             owner_count = db.execute("SELECT count(*) FROM documents WHERE owner=?", (owner,)).fetchone()[0]
             total_count = db.execute("SELECT count(*) FROM documents").fetchone()[0]
             if owner_count >= MAX_DOCUMENTS or total_count >= MAX_TOTAL_DOCUMENTS:
                 raise StoreError("storage_limit")
-            db.execute("INSERT INTO documents(id, owner, source_hash, locale, status, created_at, expires_at) "
-                       "VALUES (?, ?, ?, ?, 'processing', ?, ?)",
-                       (document_id, owner, hashlib.sha256(raw).hexdigest(), locale, now, now + self.retention_seconds))
-        return document_id
+            db.execute("INSERT INTO documents(id, owner, source_hash, locale, status, created_at, expires_at, "
+                       "operation_id, request_hash) VALUES (?, ?, ?, ?, 'processing', ?, ?, ?, ?)",
+                       (document_id, owner, source_hash, locale, now, now + self.retention_seconds,
+                        operation_id, request_hash))
+        return Intake(document_id, "processing", True)
 
     def finish(self, document_id, pages, tokens, fields, latency, geometry_version, *, engine_version=None,
                owner="local"):

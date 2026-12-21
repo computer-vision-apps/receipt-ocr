@@ -105,6 +105,7 @@ SKIP = re.compile(
     re.I,
 )
 DATE = re.compile(r"(?<![0-9])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[/.][0-9]{1,2}[/.][0-9]{4})(?![0-9])")
+SPACED_MONEY_SEPARATOR = re.compile(r"(?<=[0-9])[ \t]*([.,])[ \t]*(?=[0-9])")
 
 
 def _parse_idr(cleaned: str) -> int:
@@ -233,18 +234,24 @@ def parse_date(text: str, locale: str) -> str | None:
 
 
 def amount_line(line: list[dict[str, Any]], locale: str) -> tuple[str, int, list[dict[str, Any]]] | None:
-    for count in range(min(3, len(line) - 1), 0, -1):
+    for count in range(min(4, len(line) - 1), 0, -1):
+        label = " ".join(token["text"] for token in line[:-count]).rstrip(" :.").strip()
+        if not label:
+            continue
         suffix = line[-count:]
         suffix_text = " ".join(token["text"] for token in suffix)
+        if classify(label) == "total":
+            # Rejoin punctuation that OCR saw on this row. Keep the original boxes and token text.
+            suffix_text = SPACED_MONEY_SEPARATOR.sub(r"\1", suffix_text)
+        elif count > 3:
+            continue
         if locale == "id-ID":
             suffix_text = suffix_text.rstrip(".,:;")
         try:
             value = money(suffix_text, locale)
         except ValueError:
             continue
-        label = " ".join(token["text"] for token in line[:-count]).rstrip(" :.").strip()
-        if label:
-            return label, value, suffix
+        return label, value, suffix
     return None
 
 

@@ -13,7 +13,7 @@ flowchart LR
   Pipe --> Geo["Perspective Rectifier (backend/geometry.py)"]
   Pipe --> OCR["Offline docTR Engine (backend/ocr/doctr_engine.py)"]
   Service --> Ext["Extractors: Rules / Donut / Opt-in Ollama"]
-  Service --> Store["SQLite v3 Store (backend/store.py)"]
+  Service --> Store["SQLite v4 Store (backend/store.py)"]
   Service --> Previews["In-Memory Preview Cache (Visitor-Scoped)"]
 ```
 
@@ -23,7 +23,7 @@ flowchart LR
 | --- | --- | --- |
 | HTTP API & Security Boundary | [`backend/app.py`](../backend/app.py) | Host/Origin/Fetch-Site/CSRF header checks, HMAC demo cookies, streaming bounds (`8 MB`), rate limiter, `/health/live`, `/health/ready`, `/api/v1/*` |
 | Application Service | [`backend/application.py`](../backend/application.py) | Single-job admission semaphore, background processing, per-visitor preview cache (`original` / `corrected`), PII masking, formula-safe CSV/JSON export |
-| Persistence Store | [`backend/store.py`](../backend/store.py), [`backend/schema.sql`](../backend/schema.sql) | SQLite `user_version = 3`, v1->v2->v3 schema migrations, `owner`-scoped queries, `40`-version optimistic locking, TTL expiration |
+| Persistence Store | [`backend/store.py`](../backend/store.py), [`backend/schema.sql`](../backend/schema.sql) | SQLite `user_version = 4`, v1->v2->v3->v4 schema migrations, `owner`-scoped queries, `40`-version optimistic locking, TTL expiration |
 | Media & Geometry | [`backend/media.py`](../backend/media.py), [`backend/geometry.py`](../backend/geometry.py) | JPEG/PNG/static-WebP & 1–2 page PDF rasterization (`pypdfium2`, `6M px` cap, animated WebP rejected), quad detection, `warp_quad` rectification |
 | Domain & Rules Parser | [`backend/domain.py`](../backend/domain.py) | Locale fixed-point money parsing (`en-US`, `de-DE`, `id-ID`, `ms-MY`), heuristic total/tax/discount/item parsing, minor-unit arithmetic check |
 | Asset Manifest & Warmup | [`backend/model_assets.py`](../backend/model_assets.py), [`backend/warmup.py`](../backend/warmup.py) | Pinned model byte sizes + 64-char SHA-256 verification (`fast_tiny`, `crnn_mobilenet_v3_small`, `db_resnet50`, `crnn_vgg16_bn`, `Donut`) |
@@ -45,8 +45,9 @@ Write endpoints (`POST`, `PATCH`, `DELETE`) under `/api/v1/` require `X-Receipt-
 | Endpoint | Purpose & Statuses | Example Request / Response |
 | --- | --- | --- |
 | `GET /health/live` | Liveness probe (`200`) | `{"app":"receipt-ocr","mode":"local","status":"ok"}` |
-| `GET /health/ready` | SHA-256 asset readiness (`200` / `503`) | `{"app":"receipt-ocr","mode":"local","status":"not_ready","ocr":{"ready":false,"status":"missing_weights",...},"extractors":...}` |
+| `GET /health/ready` | Cached asset verification and serving predictor readiness (`200` / `503`) | `{"app":"receipt-ocr","mode":"local","status":"not_ready","ocr":{"ready":false,"status":"warming_up",...},"extractors":...}` |
 | `GET /api/v1/capabilities` | OCR/extractor state, mode, TTL, samples (`200`) | `{"mode":"demo","demoUploadsEnabled":false,"demoTtlSeconds":1800,"llmEnabled":false,"demoSamples":[{"id":"cord-crease-04","locale":"id-ID"}],...}` |
+| `POST /api/v1/ocr/warmup` | Rate-limited in demo mode. Retry preparation after restoring verified weights (`202`). An in-flight preparation is reused. | `{"ocr":{"ready":false,"status":"warming_up",...}}` |
 | `POST /api/v1/documents` | Start scan from raw body or `?sample=<id>` (`202`, `403 uploads_disabled`, `413 upload_limit`, `422 invalid_sample\|donut_model_*`, `429 busy\|rate_limited`, `503 ocr_model_*`) | `POST /api/v1/documents?sample=cord-crease-04&locale=id-ID` -> `{"documentId":"...","status":"processing"}` |
 | `GET /api/v1/documents` | List active non-expired receipts for visitor `owner` (`200`) | `{"documents":[{"documentId":"...","status":"needs_review","version":0,"merchant":"XXI",...}]}` |
 | `GET /api/v1/documents/{id}` | Full receipt detail, `proposal`, `tokens`, `pages`, `review`, `previewAvailable` (`200` / `404`) | `{"documentId":"...","currency":"IDR","proposal":{"values":{"total":88,...},"differenceMinor":-87912},...}` |
@@ -59,7 +60,8 @@ Write endpoints (`POST`, `PATCH`, `DELETE`) under `/api/v1/` require `X-Receipt-
 
 ## Data Model
 
-SQLite schema ([`backend/schema.sql`](../backend/schema.sql), `PRAGMA user_version = 3`, `PRAGMA foreign_keys = ON`, `PRAGMA secure_delete = ON`):
+SQLite schema ([base DDL](../backend/schema.sql) and [migration to version 4](../backend/store.py), with
+`PRAGMA foreign_keys = ON` and `PRAGMA secure_delete = ON`):
 
 - **`documents`**: `id (PK)`, `owner` (`1..64` chars), `source_hash`, `locale` (`en-US|de-DE|id-ID|ms-MY`), `status` (`processing|needs_review|confirmed|failed`), `created_at`, `expires_at`, `version` (`0..40`), `error_code`. Indexed on `(expires_at)` and `(owner, expires_at)`.
 - **`ocr_runs`**: `document_id (FK CASCADE)`, `engine_version`, `preprocessing_version`, `latency_ms`, `pages` JSON, `tokens` JSON.
@@ -91,10 +93,20 @@ Geometry corner detection on CORD `test` (`evaluation/geometry_benchmark.py`): `
 ## Key Design Decisions
 
 ### Decision 1: Separate offline warmup from request-time model loading
-`backend/warmup.py` downloads pinned weights with exact SHA-256 verification before launch, while `DoctrOcrEngine` (`pretrained=False`) and `DonutExtractor` (`local_files_only=True`) refuse implicit network fetches. Reason: prevents hidden startup hangs or silent downloads in air-gapped containers and yields explicit `503 ocr_model_missing` / `422 donut_model_missing` diagnostics.
+`backend/warmup.py` prepares pinned weights by SHA-256 before launch. During startup, one OCR pass over a
+bundled image initializes the serving docTR predictor before the intake routes accept work. The UI polls while
+warming and lets the user retry after restoring the cache. The OCR executor has one native worker. After the
+60-second readiness deadline the app reports a warmup timeout and keeps the existing call under observation.
+Inference retains its 20-second deadline, and the executor slot remains occupied until active native work exits.
+Running native threads cannot be cancelled by Python futures. A stalled native call can require a process restart.
+Runtime model loads use the verified local assets. [Python 3.13 futures](https://docs.python.org/3.13/library/concurrent.futures.html#concurrent.futures.Future.cancel)
 
 ### Decision 2: HMAC-signed visitor cookies & sample-only public demo default
 Public demo mode sets `RECEIPT_DEMO_UPLOADS_ENABLED=0` by default and keys every SQLite row and preview image by a signed `HttpOnly` visitor ID (`receipt_demo_session`). Reason: eliminates cross-visitor data leakage (`404` across visitors, `DELETE /api/v1/session` isolated per visitor) and prevents arbitrary file abuse on shared URLs.
+
+The browser validates capabilities and expires them after 60 seconds. Unknown or expired capabilities hide
+workspace privacy claims and upload controls. Upload preflight checks the current mode and permission again
+before transmitting bytes. The server still enforces mode, byte limits, readiness and admission.
 
 ### Decision 3: Integer minor units & confirmation-gated exports
 All currency amounts convert via fixed-point string parsing into integers (`backend/domain.py`) rather than floats, and `/export` blocks until arithmetic discrepancy is resolved or explicitly accepted. Reason: prevents floating-point rounding drift and forces human eyes onto split-line/crease failures such as `88` vs. `88000`.
@@ -115,6 +127,68 @@ Pytest runs unit, schema-migration, cookie-isolation, missing/corrupt-weight, of
 ## Deployment
 
 Container builds and hosted demo settings live in [`docs/deploy.md`](deploy.md) (`Dockerfile`, `compose.yaml`, `/health/ready`, `RECEIPT_DEMO_UPLOADS_ENABLED=0`, and `2 GB`+ RAM sizing).
+
+### 2026-12-13 local verification
+
+Base `fce37ec` contains reviewed `200821f`. Windows 11, Python 3.13.15, Node 22.13.1. The real `backend.serve`
+started twice with verified cached docTR weights. Readiness took 46.24 s and 9.93 s. First scans took 1.66 s
+and 1.48 s after readiness, with warm repeats at 2.08 s and 1.66 s. All four real OCR reads produced `8.64`
+and confirmed exports with `totalMinor=864`. The browser fixture continues to use the intentional `8.84`
+misread to verify discrepancy handling.
+
+CORD validation exact totals moved from 63/97 to 64/97 using development OCR. The unchanged CORD test cache
+replayed 60/95 before and 61/95 after. The parser only joins an observed separator within a labeled total row,
+retaining the original OCR tokens and boxes. Missing digits still require human review.
+
+Blind extractor merges require the same verified manifest, the exact rows digest and every frozen receipt ID
+once per extractor group. Published legacy CORD summaries may omit the digest. Fault injection tested
+`OSError` and `KeyboardInterrupt` between replacements on temporary files. A fresh process read both original
+files byte for byte before the retry succeeded. This checks interrupted CLI publication with a live filesystem.
+
+The local gates passed `backend.warmup --check --no-load`, `pytest --cov=backend` (120 passed, 87.81%),
+Ruff, mypy, lint, typecheck, build and the Edge suite. Edge verified a capabilities 503, invalid and expired
+responses, then local and sample-only demo recovery without a file request or camera start. A separate real
+server recovered from missing and corrupt weights without a restart. Two preparation requests followed by
+one scan left one receipt. Fresh Chromium tested desktop, 320 CSS px and native 200% zoom with keyboard
+navigation, confirmed JSON and CSV downloads and no unexpected console errors or external requests.
+
+## Import recovery
+
+The browser assigns a UUIDv4 to each intentional import. It keeps one pending operation in the current tab's
+session storage until acknowledgement or explicit dismissal. The entry stores the operation ID, mode, locale,
+extractor, expiry and optional bundled sample ID. Selected file bytes stay in memory and are unavailable after
+reload. Recovery calls `GET /api/v1/imports/{key}` first, even while OCR is busy. A found document opens directly.
+If no document was accepted and the same inputs are still available, the browser can resend with the same key
+after confirming upload permission. Starting a new import creates a new key.
+
+`POST /api/v1/documents` accepts an optional `Idempotency-Key` UUIDv4 header. Demo clients using a key first establish
+their session cookie through the workspace or capabilities endpoint. In SQLite v4, one transaction checks the
+unique key and reserves the document. The existing source digest and a request digest (sample, locale, extractor
+and source digest) identify the same request without retaining file bytes. A valid replay returns the original
+ID and current status, including while the job is running. Changed inputs or a different owner receive 409.
+Recovery lookups for a different owner return 404. Unkeyed clients keep the existing create contract.
+
+New jobs share one OCR slot and the API bounds upload-body intake to two requests. Recovery metadata expires or
+is deleted with its document. After a restart, accepted completed jobs remain available and incomplete jobs are
+marked interrupted. Their original bytes cannot be replayed from storage. The demo signing secret must stay
+stable across restarts for existing demo cookies to resolve to their original owner.
+
+The browser regression drops the real server's 202 and verifies immediate, delayed and post-reload recovery,
+keyboard access at 320 px and intentional repeat imports. Backend checks count invocations during concurrent
+upload replays and verify changed request, visitor boundaries, restart, deletion and expiry. The regular browser
+fixture retains the deliberate 8.84 discrepancy.
+
+
+Local verification on 13 December 2026 used Windows, Python 3.13.15 and Node 22.13.1 at the
+`fce37ec` base plus working-tree changes. The dropped-response regression initially produced two document
+IDs. Edge then recovered the original ID in all three scenarios. On port 8050, two fresh non-fixture OCR
+processes each read their first synthetic receipt as $8.64 and produced both confirmed exports. Reopening an
+existing test profile in a fresh process preserved its confirmed receipt and a single OCR row after replay.
+`python -m backend.warmup --check --no-load`, `python -m pytest --cov=backend` (122 passed, 87.13%),
+`npm run lint`, `npm run build`, and `npm run test:e2e` passed. A clean source copy including
+`web/capabilities.ts` passed the frozen npm install, lint and build. Blind-scoring integrity tests ran with the
+Python suite. Current checks use approved local fixtures. Hosted behavior and independent OCR accuracy
+require separate evidence.
 
 ## Traceability
 

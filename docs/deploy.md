@@ -41,7 +41,9 @@ docker compose run --rm receipt-desk python -m backend.warmup
 docker compose up -d
 ```
 
-If started without running warmup first, `GET /health/ready` returns `503` (`"status": "missing_weights"`), `GET /health/live` stays `200`, and the UI displays an alert banner instructing operators to run `python -m backend.warmup`.
+`GET /health/live` responds while the serving predictor warms. `GET /health/ready` returns `503` until an offline
+sample pass has completed, and reports missing or corrupt weights when the asset check fails. Restore the verified
+weights and use **Retry OCR preparation**. Probe the serving process after the retry.
 
 ## 3. Public demo mode configuration
 
