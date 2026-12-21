@@ -32,9 +32,9 @@ const writeHeaders = { 'X-Receipt-Client': '1' };
 let browser;
 
 async function ready() {
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + 75000;
   while (Date.now() < deadline && parent.exitCode === null) {
-    const response = await fetch(url + '/health/live').catch(() => null);
+    const response = await fetch(url + '/health/ready').catch(() => null);
     if (response?.ok) return;
     await delay(150);
   }
@@ -48,10 +48,101 @@ async function axe(page) {
   assert.deepEqual(report.violations.map(item => [item.id, item.nodes.map(node => node.target)]), []);
 }
 
+async function lostImport(browser) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  const ids = [];
+  const sample = page.getByRole('button', { name: 'Try a synthetic receipt' });
+  const recovery = page.getByRole('button', { name: 'Recover import' });
+  const alert = page.getByRole('alert').filter({ hasText: /did not confirm your import/ });
+  const total = page.getByLabel('Printed total', { exact: true });
+  let drop = true;
+  let posts = 0;
+
+  async function saved() {
+    const result = await (await fetch(url + documents)).json();
+    return result.documents;
+  }
+
+  try {
+    await page.route('**/api/v1/documents?**', async route => {
+      posts++;
+      if (!drop) return route.continue();
+      const response = await route.fetch();
+      assert.equal(response.status(), 202);
+      ids.push((await response.json()).documentId);
+      await route.abort('failed');
+    });
+    await page.goto(url);
+    for (const scenario of ['immediate', 'delayed', 'reload']) {
+      if (scenario === 'reload') {
+        await page.getByLabel('Choose a receipt').setInputFiles('evaluation/images/grocer-01.jpg');
+        await page.getByRole('button', { name: 'Import receipt', exact: true }).click();
+      } else {
+        await sample.click();
+      }
+      await alert.waitFor();
+      const id = ids.at(-1);
+      assert.ok(id);
+      assert.equal(posts, ids.length);
+      if (scenario === 'delayed') {
+        const deadline = Date.now() + 20_000;
+        while (!(await saved()).some(item => item.documentId === id && item.status === 'needs_review')) {
+          assert.ok(Date.now() < deadline, 'Accepted OCR did not finish');
+          await delay(100);
+        }
+      }
+      if (scenario === 'reload') {
+        const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem('receipt-desk.pending-import')));
+        assert.deepEqual(Object.keys(stored).sort(), ['expiresAt', 'extractor', 'id', 'locale', 'mode']);
+        await page.reload();
+        await page.setViewportSize({ width: 320, height: 740 });
+        await recovery.waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        await axe(page);
+      }
+      const [resolved] = await Promise.all([
+        page.waitForResponse(response => response.url().includes('/api/v1/imports/')),
+        recovery.press('Enter'),
+      ]);
+      assert.equal(resolved.status(), 200);
+      assert.equal((await resolved.json()).documentId, id);
+      await total.waitFor();
+      assert.equal(await total.inputValue(), '8.84');
+      assert.equal(posts, ids.length, 'Recovery must avoid repeating the POST');
+      assert.equal((await saved()).length, ids.length);
+    }
+
+    // The same file or sample can be imported as a fresh operation on purpose.
+    drop = false;
+    const [repeat] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes(documents)),
+      sample.click(),
+    ]);
+    const repeatedId = (await repeat.json()).documentId;
+    assert.ok(!ids.includes(repeatedId));
+    ids.push(repeatedId);
+    await total.waitFor();
+    const [reloaded] = await Promise.all([
+      page.waitForResponse(response => response.url() === url + documents),
+      page.reload(),
+    ]);
+    assert.deepEqual((await reloaded.json()).documents.map(item => item.documentId).sort(), [...ids].sort());
+    console.log('Dropped 202 recovered immediately, after OCR, and after reload at 320px. Intentional repeat created a new receipt.');
+  } finally {
+    await context.close();
+    for (const item of await saved()) {
+      const response = await fetch(url + documents + '/' + item.documentId, { method: 'DELETE', headers: writeHeaders });
+      assert.equal(response.status, 204);
+    }
+  }
+}
+
 try {
   await ready();
   const channel = process.env.RECEIPT_BROWSER_CHANNEL ?? (process.platform === 'win32' && !process.env.CI ? 'msedge' : undefined);
   browser = await chromium.launch({ ...(channel ? { channel } : {}), headless: true });
+  await lostImport(browser);
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const page = await desktop.newPage();
   page.setDefaultTimeout(20000);
@@ -63,6 +154,46 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error' && !(message.location().url.endsWith('/review') && /422/.test(message.text()))) errors.push({ path: new URL(message.location().url || url).pathname, message: message.text() }); });
   await page.goto(url);
+  await page.getByRole('link', { name: 'Skip to workspace' }).waitFor({ state: 'attached' });
+  const capabilitiesURL = '**/api/v1/capabilities';
+  const privacy = await browser.newPage();
+  let refusedCapabilities = true;
+  let uploadRequests = 0;
+  let cameraStarts = 0;
+  privacy.on('filechooser', async chooser => {
+    cameraStarts++;
+    await chooser.setFiles([]);
+  });
+  privacy.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes(documents)) uploadRequests++;
+  });
+  await privacy.route(capabilitiesURL, route => refusedCapabilities ? route.fulfill({ status: 503 }) : route.continue());
+  await privacy.goto(url);
+  assert.equal(await privacy.getByText('Local workspace', { exact: true }).count(), 0);
+  assert.equal(await privacy.getByLabel('Choose a receipt').count(), 0);
+  assert.equal(await privacy.getByRole('button', { name: 'Take photo with camera' }).count(), 0);
+  await privacy.locator('form').evaluate(form => {
+    const data = new globalThis.DataTransfer();
+    data.items.add(new File(['synthetic'], 'test.jpg', { type: 'image/jpeg' }));
+    const accepted = form.dispatchEvent(new globalThis.DragEvent('drop', {
+      dataTransfer: data, bubbles: true, cancelable: true,
+    }));
+    form.requestSubmit();
+    if (accepted) throw new Error('The dropped file could trigger browser navigation');
+  });
+  assert.equal(uploadRequests, 0);
+  assert.equal(cameraStarts, 0);
+  refusedCapabilities = false;
+  await privacy.getByRole('button', { name: 'Retry connection' }).click();
+  await privacy.getByLabel('Choose a receipt').waitFor();
+  await privacy.getByText(/review data expires after 24 hours/).waitFor();
+  await privacy.getByLabel('Choose a receipt').setInputFiles('evaluation/images/grocer-01.jpg');
+  refusedCapabilities = true;
+  await privacy.getByRole('button', { name: 'Import receipt', exact: true }).click();
+  await privacy.getByRole('button', { name: 'Retry connection' }).waitFor();
+  assert.equal(uploadRequests, 0);
+  assert.equal(cameraStarts, 0);
+  await privacy.close();
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').textContent(), 'Skip to workspace');
   await axe(page);
@@ -200,7 +331,7 @@ try {
   const fs = await import('node:fs');
   const path = await import('node:path');
   const { spawn: spawnChild } = await import('node:child_process');
-  const uiShotDir = path.resolve('docs/evidence/ui');
+  const uiShotDir = artifacts;
   fs.mkdirSync(uiShotDir, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: path.join(uiShotDir, 'workspace-empty.png'), fullPage: false });
@@ -351,7 +482,42 @@ try {
     pageA.on('pageerror', err => demoErrors.push(err.message));
     pageB.on('pageerror', err => demoErrors.push(err.message));
 
+    await pageA.clock.install();
+    let responseMode = '503';
+    let unsolicitedWrites = 0;
+    let demoPickers = 0;
+    pageA.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes(documents)) unsolicitedWrites++;
+    });
+    pageA.on('filechooser', chooser => { demoPickers++; void chooser.setFiles([]); });
+    await pageA.route(capabilitiesURL, route => {
+      if (responseMode === '503') return route.fulfill({ status: 503 });
+      if (responseMode === 'invalid') return route.fulfill({ json: { mode: 'local', demoUploadsEnabled: true } });
+      return route.continue();
+    });
+    async function assertIntakeUnavailable() {
+      await pageA.getByRole('button', { name: 'Retry connection' }).waitFor();
+      assert.equal(await pageA.getByText('Local workspace', { exact: true }).count(), 0);
+      assert.equal(await pageA.getByText(/expires automatically within/).count(), 0);
+      assert.equal(await pageA.locator('input[type=file]').count(), 0);
+      await pageA.locator('form').evaluate(form => form.requestSubmit());
+      assert.equal(unsolicitedWrites, 0);
+      assert.equal(demoPickers, 0);
+    }
     await pageA.goto(demoUrl);
+    await assertIntakeUnavailable();
+    responseMode = 'invalid';
+    await pageA.getByRole('button', { name: 'Retry connection' }).click();
+    await assertIntakeUnavailable();
+    responseMode = 'verified';
+    await pageA.getByRole('button', { name: 'Retry connection' }).click();
+    await pageA.getByText(/Only bundled samples are accepted.*30 minutes/).waitFor();
+    await pageA.waitForFunction(() => !document.querySelector('.intake fieldset')?.disabled, null, { timeout: 75000 });
+    responseMode = '503';
+    await pageA.clock.fastForward(61_000);
+    await assertIntakeUnavailable();
+    responseMode = 'verified';
+    await pageA.getByRole('button', { name: 'Retry connection' }).click();
     await pageA.getByText('Public demo is restricted to bundled sample receipts. Run Receipt Desk locally to scan your own files.').waitFor();
     assert.equal(await pageA.getByRole('button', { name: 'Import receipt' }).count(), 0);
     await pageA.screenshot({ path: path.join(uiShotDir, 'demo-mode.png'), fullPage: false });

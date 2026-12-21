@@ -13,7 +13,7 @@ Receipt Desk helps bookkeepers, auditors, and everyday expense trackers turn rec
 - **Adjust perspective corners & re-read:** Automatic quadrilateral detection with interactive 4-corner keyboard and pointer overrides ([example UI](docs/evidence/ui/corner-editor.png)).
 - **Verify grounded values & fix discrepancies:** Every field cites matching OCR words and confidence; arithmetic mismatches (such as creased totals missing trailing zeros) block unconfirmed export until resolved ([crease walkthrough](docs/evidence/ui/crease-discrepancy.png)).
 - **Choose an extractor:** Fast rule-based parsing (`deterministic`, default), in-domain receipt transformer (`donut`, opt-in), or an opt-in schema-validated local LLM (`Ollama`).
-- **Export confirmed JSON or CSV & inspect readiness:** Versioned SQLite storage, formula-safe CSV cells, `GET /health/ready` weight checks, and an isolated sample-only public demo mode (`RECEIPT_MODE=demo`).
+- **Export confirmed JSON or CSV & inspect readiness:** Versioned SQLite storage, formula-safe CSV cells, `GET /health/ready` checks for verified weights and a warmed OCR engine, and an isolated sample-only public demo mode (`RECEIPT_MODE=demo`).
 
 ## Quick start
 
@@ -28,7 +28,15 @@ npm run build
 .\.venv\Scripts\python.exe -m backend.serve
 ```
 
-Open `http://127.0.0.1:8050/`. `backend.warmup` downloads and SHA-256-verifies the pinned `docTR` weights (`fast_tiny` + `crnn_mobilenet_v3_small`, ~63 MB); runtime inference never downloads models automatically (`--include-donut` adds ~810 MB for optional local `Donut`). For container deployment, public demo configuration, and optional Ollama setup (`RECEIPT_LLM_ENABLED=1`), see [docs/deploy.md](docs/deploy.md).
+Open `http://127.0.0.1:8050/`. Wait for **Preparing the OCR engine** to clear, then choose **Try a synthetic receipt**.
+If the connection drops after an import, use **Recover import** to find its original receipt and OCR status.
+The same recovery action is available after reloading the tab. **Start a new import** lets you deliberately
+scan the same receipt again. If an upload never reached the server and you already reloaded, select the file again.
+
+The server reads one bundled receipt during startup so it can serve the first scan with an initialized predictor.
+If the weights are missing or corrupt, run `python -m backend.warmup` and select **Retry OCR preparation**.
+The setup command verifies the pinned weights by SHA-256. Serving uses cached weights, including optional Donut
+weights prepared with `--include-donut`. See [deployment setup](docs/deploy.md).
 
 ## How it works
 
@@ -64,6 +72,9 @@ Measured on **2026-12-03** on Windows 11 CPU (`no GPU`, Python 3.13) on 100 real
   3. **Denominators & parser artifacts:** On the 100 test receipts, CORD defines `95/100` totals, `41/100` tax, `9/100` discount, `100/100` line items, `37/100` corner polygons (`43.24%` geometry recall, `0.903` mean IoU), and `0/100` merchant/date labels. Two numeric IDR ground truths (`cord-test-047`, `cord-test-067`) carry a `100x` parsing artifact from `parse_cord_idr` (frozen test split left unmodified; noted cleanly in the dataset register).
   4. **In-domain Donut & archived Ollama:** †`naver-clova-ix/donut-base-finetuned-cord-v2` was fine-tuned on CORD v2 (in-domain score, not unseen receipt generalization; OCR-free raw `Donut` gets the same `95.79%` but `100%` unsupported provenance). ‡Ollama failed to start in the final Windows verification sandbox (`Unable to init instance`), so the `n=100` score and 5-receipt timing sidecar are preserved from the prior identical-weights evaluation (`gemma4:latest` uses `~9.6 GB` on disk in its separate daemon process).
 - **Synthetic held-out baseline:** On 24 synthetic rendered receipts ([`evaluation/results.json`](evaluation/results.json)), corner correction lifts exact-field match from `77.78% -> 79.17%` on development (`n=12`) and `43.06% -> 51.39%` on held-out distorted templates (`n=12`).
+- **Total punctuation replay:** Joining OCR tokens around a visible separator on a labeled total line raised exact totals
+  from 63/97 to 64/97 on CORD validation and from 60/95 to 61/95 using the frozen CORD test OCR cache.
+  The original table records the historical benchmark. Independent phone-receipt accuracy remains unverified.
 
 ## Limitations
 
@@ -74,7 +85,7 @@ Measured on **2026-12-03** on Windows 11 CPU (`no GPU`, Python 3.13) on 100 real
 
 ## Project layout, verification & credits
 
-- **Layout:** [`backend/`](backend/app.py) (FastAPI, SQLite v3 store, geometry, offline OCR/extractors) · [`web/`](web/main.tsx) (React/TypeScript UI) · [`public/`](public/receipt-ocr.model.json) (copy & locales) · [`samples/`](samples/ATTRIBUTION.md) (4 CORD samples) · [`evaluation/`](evaluation/ocr_benchmark.py) (benchmarks & blind freeze) · [`exercises/`](exercises/) (unsolved learning stubs).
+- **Layout:** [`backend/`](backend/app.py) (FastAPI, SQLite v4 store, geometry, offline OCR/extractors) · [`web/`](web/main.tsx) (React/TypeScript UI) · [`public/`](public/receipt-ocr.model.json) (copy & locales) · [`samples/`](samples/ATTRIBUTION.md) (4 CORD samples) · [`evaluation/`](evaluation/ocr_benchmark.py) (benchmarks & blind freeze) · [`exercises/`](exercises/) (unsolved learning stubs).
 - **Checks:**
   ```powershell
   .\.venv\Scripts\python.exe -m ruff check .

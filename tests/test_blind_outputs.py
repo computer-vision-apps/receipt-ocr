@@ -54,8 +54,9 @@ def test_outputs_may_not_share_a_file_or_overwrite_the_frozen_set(lab: Lab, caps
     assert not (lab.tmp / "same.json").exists()
 
 
+@pytest.mark.parametrize("fault", [OSError, KeyboardInterrupt])
 def test_a_failed_publish_restores_the_previous_summary_and_rows_and_a_retry_works(
-    lab: Lab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: type[BaseException]
 ) -> None:
     lab.ocr()
     lab.extract("--ocr-specs", "doctr-fast_raw")  # an earlier, valid one-group pair
@@ -65,13 +66,26 @@ def test_a_failed_publish_restores_the_previous_summary_and_rows_and_a_retry_wor
     def flaky(src: Any, dst: Any) -> None:
         if Path(dst) == lab.blind["extractor"] and not failures:
             failures.append(dst)
-            raise OSError("disk full")
+            raise fault("publish interrupted")
         real_replace(src, dst)
 
     monkeypatch.setattr(os, "replace", flaky)
-    refused(lab.extract, capsys, "restored")  # would replace the pair with a two-group one
+    if fault is OSError:
+        refused(lab.extract, capsys, "restored")
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            lab.extract()
     assert failures
-    assert snapshot(lab.blind["extractor"], lab.blind["rows"], *lab.published.values()) == before
+    from subprocess import check_output
+    from sys import executable
+
+    expected = [value.hex() for value in before.values() if value is not None]
+    actual = check_output([
+        executable, "-c",
+        "import json, pathlib, sys; print(json.dumps([pathlib.Path(p).read_bytes().hex() for p in sys.argv[1:]]))",
+        *map(str, before),
+    ])
+    assert json.loads(actual) == expected
     assert _leftovers(lab.blind["extractor"].parent) == []
     monkeypatch.setattr(os, "replace", real_replace)
     lab.extract()
@@ -126,15 +140,42 @@ def test_a_merge_needs_the_receipt_count_of_the_frozen_set(lab: Lab, capsys: pyt
     assert snapshot(lab.blind["ocr"]) == before
 
 
-def test_a_summary_without_a_rows_hash_can_still_be_merged(lab: Lab) -> None:
+def test_a_cord_summary_without_a_rows_hash_can_still_be_merged(lab: Lab) -> None:
     """Older CORD summaries never recorded their rows' hash, so there is nothing to compare."""
+    cord = lab.as_cord_set()
+    lab.ocr("--cache-dir", str(lab.tmp / "cord-cache"), manifest=cord, split="test")
+    lab.extract("--ocr-specs", "doctr-fast_raw", manifest=cord, split="test")
+    output = lab.published["extractor"]
+    summary = json.loads(output.read_bytes())
+    del summary["rowsSha256"]
+    output.write_text(json.dumps(summary), encoding="utf-8")
+    lab.extract("--ocr-specs", "doctr-fast_corrected", "--merge", manifest=cord, split="test")
+    assert {item["mode"] for item in json.loads(output.read_bytes())["results"]} == {"raw", "corrected"}
+
+
+@pytest.mark.parametrize("damage", ["missing_hash", "partial", "duplicate", "wrong_id", "missing_summary"])
+def test_blind_merge_requires_a_complete_bound_pair(lab: Lab, capsys: pytest.CaptureFixture[str], damage: str) -> None:
     lab.ocr()
     lab.extract("--ocr-specs", "doctr-fast_raw")
-    summary = lab.report("extractor")
-    del summary["rowsSha256"]
-    lab.blind["extractor"].write_text(json.dumps(summary), encoding="utf-8")
-    lab.extract("--ocr-specs", "doctr-fast_corrected", "--merge")
-    assert {item["mode"] for item in lab.report("extractor")["results"]} == {"raw", "corrected"}
+    summary_path, rows_path = lab.blind["extractor"], lab.blind["rows"]
+    summary, rows = lab.report("extractor"), lab.report("rows")
+    group = rows["doctr-fast/raw/deterministic"]
+    if damage == "partial":
+        group.pop()
+    elif damage == "duplicate":
+        group[-1] = group[0]
+    elif damage == "wrong_id":
+        group[-1]["id"] = "wrong"
+    rows_path.write_text(json.dumps(rows), encoding="utf-8")
+    summary["rowsSha256"] = hashlib.sha256(rows_path.read_bytes()).hexdigest()
+    if damage == "missing_hash":
+        del summary["rowsSha256"]
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    if damage == "missing_summary":
+        summary_path.unlink()
+    before = snapshot(summary_path, rows_path, *lab.published.values())
+    refused(lambda: lab.extract("--ocr-specs", "doctr-fast_corrected", "--merge"), capsys, "cannot merge")
+    assert snapshot(*before) == before
 
 
 def test_a_direct_cache_write_without_an_identity_keeps_the_legacy_list(lab: Lab) -> None:

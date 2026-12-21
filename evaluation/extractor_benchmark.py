@@ -19,6 +19,7 @@ from backend.extractors.donut_extractor import DonutExtractor
 from backend.extractors.llm_extractor import LlmExtractor
 from evaluation.blind_scoring import (
     BLIND_SPLIT,
+    check_blind_rows,
     check_matching_pair,
     encode_json,
     load_blind_manifest,
@@ -260,19 +261,17 @@ def _load_caches(
 
 
 def _merge_base(
-    merge: bool, output: Path, rows_output: Path, *, split: str, manifest_sha: str, receipts: int
+    merge: bool, output: Path, rows_output: Path, *, split: str, manifest_sha: str, receipt_ids: set[str]
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
     """The earlier summaries and rows a ``--merge`` run extends; refuse if they are not one matching pair."""
-    if not (merge and output.is_file()):
+    if not merge:
         return [], {}
-    base = load_merge_base(output, split=split, manifest_sha256=manifest_sha, receipts=receipts)
-    check_matching_pair(base, output, rows_output)
-    rows: dict[str, list[dict[str, Any]]] = {}
-    if rows_output.is_file():
-        try:
-            rows = dict(json.loads(rows_output.read_text(encoding="utf-8")))
-        except (OSError, ValueError) as exc:
-            refuse(f"cannot merge into {rows_output}: {exc}")
+    if split != BLIND_SPLIT and not output.is_file():
+        return [], {}
+    base = load_merge_base(output, split=split, manifest_sha256=manifest_sha, receipts=len(receipt_ids))
+    rows = check_matching_pair(base, output, rows_output)
+    if split == BLIND_SPLIT:
+        check_blind_rows(base["results"], rows, receipt_ids)
     return list(base["results"]), rows
 
 
@@ -321,7 +320,8 @@ def main() -> None:
     scored_fixtures = fixtures[: args.limit] if args.limit else fixtures
     caches = _load_caches(args.ocr_specs, cache_dir, args.split, manifest_sha, scored_fixtures)
     summaries, all_rows = _merge_base(
-        args.merge, output, rows_output, split=args.split, manifest_sha=manifest_sha, receipts=len(fixtures)
+        args.merge, output, rows_output, split=args.split, manifest_sha=manifest_sha,
+        receipt_ids={fixture["id"] for fixture in fixtures},
     )
 
     def _upsert(summary: dict[str, Any], key: str, rows: list[dict[str, Any]]) -> None:

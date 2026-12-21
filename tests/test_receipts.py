@@ -180,6 +180,27 @@ def test_indonesian_and_malaysian_proposal_extraction():
     assert myr_prop["differenceMinor"] == 0
 
 
+@pytest.mark.parametrize(
+    ("locale", "printed", "total"),
+    [("id-ID", "Rp. 35 . 000", 35000), ("en-US", "8 . 64", 864), ("de-DE", "8 , 64", 864)],
+)
+def test_split_printed_total_punctuation_keeps_every_source_token(locale, printed, total):
+    words = tokens_for(["Example Shop", f"Total {printed}"])
+    result = proposal(words, locale)
+    assert result["values"]["total"] == total
+    assert result["sources"]["total"]["text"] == printed
+    assert result["sources"]["total"]["tokenIds"] == [word["id"] for word in words[3:]]
+
+
+def test_missing_total_punctuation_or_digits_are_not_inferred_from_other_lines():
+    printed = proposal(tokens_for(["Kaya Toast 5.83", "Total 5 83"]), "ms-MY")
+    assert printed["values"]["total"] is None
+    assert "missing_total" in printed["warnings"]
+    creased = proposal(tokens_for(["Coffee 88.000", "Total 88", "000"]), "id-ID")
+    assert creased["values"]["total"] == 88
+    assert "total_discrepancy" in creased["warnings"]
+
+
 def test_discount_ambiguity_and_summary_labels():
     evidence = tokens_for(
         [
@@ -420,7 +441,7 @@ def test_store_migrates_v1_database_to_v2():
         store = Store(db_path)
         store.initialize()
         with store.connect() as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         idr_id = store.create(b"idr", "id-ID")
         assert store.get(idr_id)["currency"] == "IDR"
         store.delete("doc-1")
@@ -480,7 +501,7 @@ def test_store_v2_migration_and_owner_isolation():
         store = Store(db_path, retention_seconds=60)
         store.initialize()
         with store.connect() as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
         doc_a = store.create(b"img-a", "en-US", owner="demo-a")
         doc_b = store.create(b"img-b", "de-DE", owner="demo-b")

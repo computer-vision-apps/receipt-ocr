@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import math
 import os
 import re
@@ -26,8 +27,8 @@ from backend.domain import LOCALES, MAX_ITEMS, normalize_review
 from backend.extractors import EXTRACTORS, DonutExtractor, ExtractorName, available_extractors
 from backend.geometry import order_quad
 from backend.model_assets import verify_donut_assets
-from backend.pipeline import ROOT, Pipeline, PipelineError
-from backend.store import Store, StoreError
+from backend.pipeline import ROOT, OcrStartup, Pipeline, PipelineError
+from backend.store import Intake, Store, StoreError
 
 MAX_UPLOAD = 8 * 1024 * 1024
 MAX_REVIEW = 32 * 1024
@@ -37,8 +38,11 @@ DEMO_COOKIE = "receipt_demo_session"
 DEMO_COOKIE_VAL_RE = re.compile(r"^(demo-[0-9a-f]{32})\.([0-9a-f]{64})\Z")
 ANONYMOUS_OWNER = "demo-anonymous"
 API = "/api/v1/documents"
+IMPORTS = "/api/v1/imports"
+OPERATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
+BUSY_HEADERS = {"Retry-After": "2"}
 ERROR_STATUS = {"not_found": 404, "not_reviewable": 409, "version_conflict": 409, "version_limit": 409,
-                "storage_limit": 409}
+                "storage_limit": 409, "import_conflict": 409, "busy": 429}
 DEMO_SAMPLES: dict[str, tuple[str, str]] = {
     "cord-bakery-01": ("cord-bakery-01.jpg", "id-ID"),
     "cord-cafe-02": ("cord-cafe-02.jpg", "id-ID"),
@@ -210,10 +214,13 @@ def create_app(
         preview_ttl=retention_seconds,
         preview_slots=12 if demo_mode else 3,
     )
+    startup = OcrStartup(service.pipeline.engine) if isinstance(service.pipeline, Pipeline) else None
 
     @asynccontextmanager
     async def lifespan(_app):
         store.initialize()
+        if startup is not None:
+            startup.start()
         sweeper = asyncio.create_task(service.sweep())
         try:
             yield
@@ -224,6 +231,8 @@ def create_app(
                     with suppress(asyncio.CancelledError):
                         await task
             service.previews.clear()
+            if startup is not None:
+                await startup.close()
 
     app = FastAPI(title="Receipt Desk", docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=lifespan)
@@ -264,7 +273,8 @@ def create_app(
                 if visitor is None and (
                     (path == "/" and request.method in {"GET", "HEAD"})
                     or (path == "/api/v1/capabilities" and request.method == "GET")
-                    or (path == API and request.method in {"GET", "POST"})
+                    or (path == API and request.method == "GET")
+                    or (path == API and request.method == "POST" and "idempotency-key" not in request.headers)
                 ):
                     visitor = f"demo-{secrets.token_hex(16)}"
                     mint_visitor = visitor
@@ -303,7 +313,9 @@ def create_app(
 
     @app.exception_handler(StoreError)
     async def store_error(_request, error):
-        return JSONResponse({"detail": str(error)}, ERROR_STATUS.get(str(error), 500))
+        code = str(error)
+        return JSONResponse({"detail": code}, ERROR_STATUS.get(code, 500),
+                            headers=BUSY_HEADERS if code == "busy" else None)
 
     @app.get("/health/live")
     def liveness():
@@ -317,6 +329,7 @@ def create_app(
         limiter=limiter,
         trust_proxy=trust_proxy,
         demo_uploads_enabled=demo_uploads_enabled,
+        startup=startup,
     )
     dist = ROOT / "dist"
     if (dist / "index.html").is_file():
@@ -358,7 +371,9 @@ def ocr_readiness(service: Receipts, *, fast: bool = True) -> dict[str, object]:
     engine = getattr(service.pipeline, "engine", None)
     readiness_fn = getattr(engine, "readiness", None)
     if callable(readiness_fn):
-        return dict(readiness_fn(fast=fast))
+        status = dict(readiness_fn(fast=fast))
+        status.pop("paths", None)
+        return status
     return {"ready": True, "status": "ready", "engine": "stub"}
 
 
@@ -371,9 +386,12 @@ def register_routes(
     limiter=None,
     trust_proxy=False,
     demo_uploads_enabled=True,
+    startup: OcrStartup | None = None,
 ):
     store = service.store
     demo_mode = mode == "demo"
+    # A retry can validate its bytes during OCR. Bound requests holding bodies separately.
+    intake_slots = asyncio.Semaphore(2)
 
     def current_owner(request: Request) -> str:
         return str(getattr(request.state, "visitor", "local" if not demo_mode else ANONYMOUS_OWNER))
@@ -385,10 +403,17 @@ def register_routes(
         if not allowed:
             raise HTTPException(429, "rate_limited", headers={"Retry-After": str(retry_after)})
 
+    def serving_status() -> dict[str, object]:
+        status = ocr_readiness(service)
+        if startup is not None and status["ready"]:
+            state = startup.status()
+            status.update(ready=state == "ready", status=state)
+        return status
+
     @app.get("/health/ready")
-    def readiness():
-        ocr_status = ocr_readiness(service, fast=True)
-        ext_status = available_extractors(service.extractors)
+    async def readiness():
+        ocr_status = await asyncio.to_thread(serving_status)
+        ext_status = await asyncio.to_thread(available_extractors, service.extractors)
         ready = bool(ocr_status["ready"])
         payload = {
             "app": "receipt-ocr",
@@ -400,10 +425,10 @@ def register_routes(
         return JSONResponse(payload, status_code=200 if ready else 503)
 
     @app.get("/api/v1/capabilities")
-    def capabilities():
+    async def capabilities():
         return {
-            "ocr": ocr_readiness(service, fast=True),
-            "extractors": available_extractors(service.extractors),
+            "ocr": await asyncio.to_thread(serving_status),
+            "extractors": await asyncio.to_thread(available_extractors, service.extractors),
             "llmEnabled": service.supports("llm"),
             "mode": mode,
             "demoUploadsEnabled": demo_uploads_enabled,
@@ -411,6 +436,13 @@ def register_routes(
             "demoSamples": [{"id": key, "locale": loc} for key, (_fn, loc) in DEMO_SAMPLES.items()],
             "locales": list(LOCALES.keys()),
         }
+
+    @app.post("/api/v1/ocr/warmup", status_code=202)
+    async def retry_warmup(request: Request):
+        enforce_rate_limit(request)
+        if startup is not None and (await asyncio.to_thread(ocr_readiness, service))["ready"]:
+            startup.start()
+        return {"ocr": await asyncio.to_thread(serving_status)}
 
     @app.delete("/api/v1/session", status_code=204)
     async def clear_session(request: Request):
@@ -421,18 +453,7 @@ def register_routes(
         service.clear_previews(owner=owner)
         return Response(status_code=204)
 
-    @app.post(API, status_code=202)
-    async def create(
-        request: Request,
-        locale: str = "en-US",
-        extractor: ExtractorName = "deterministic",
-        sample: str | None = None,
-    ):
-        enforce_rate_limit(request)
-        if locale not in LOCALES:
-            raise HTTPException(422, "invalid_locale")
-        if extractor not in EXTRACTORS:
-            raise HTTPException(422, "invalid_extractor")
+    def processing_available(extractor):
         if extractor == "llm" and not service.supports("llm"):
             raise HTTPException(422, "llm_disabled")
         if not service.supports(extractor):
@@ -446,36 +467,82 @@ def register_routes(
                     "corrupt_weights": "donut_model_corrupt",
                 }.get(str(donut_status["status"]), "donut_unavailable")
                 raise HTTPException(422, code)
-        ocr_status = ocr_readiness(service, fast=True)
+        ocr_status = serving_status()
         if not ocr_status["ready"]:
             code = {
                 "runtime_unavailable": "ocr_unavailable",
                 "missing_weights": "ocr_model_missing",
                 "corrupt_weights": "ocr_model_corrupt",
+                "warming_up": "ocr_warming_up",
+                "warmup_timeout": "ocr_warming_up",
             }.get(str(ocr_status["status"]), "ocr_unavailable")
             raise HTTPException(503, code)
+    def operation_id(request):
+        keys = request.headers.getlist("idempotency-key")
+        if not keys:
+            return None
+        if len(keys) != 1 or not OPERATION_ID.fullmatch(keys[0]):
+            raise HTTPException(422, "invalid_import_key")
+        return keys[0]
+
+    def intake_payload(result: Intake):
+        return {"documentId": result.document_id, "status": result.status}
+
+    @app.get(IMPORTS + "/{key}")
+    def recover_import(key: str, request: Request):
+        if not OPERATION_ID.fullmatch(key):
+            raise HTTPException(422, "invalid_import_key")
+        return intake_payload(store.recover_import(key, owner=current_owner(request)))
+
+    @app.post(API, status_code=202)
+    async def create(
+        request: Request,
+        locale: str = "en-US",
+        extractor: ExtractorName = "deterministic",
+        sample: str | None = None,
+    ):
+        enforce_rate_limit(request)
+        key, owner = operation_id(request), current_owner(request)
+        if key and owner == ANONYMOUS_OWNER:
+            raise HTTPException(403, "import_session_required")
+        if locale not in LOCALES or extractor not in EXTRACTORS:
+            raise HTTPException(422, "invalid_locale" if locale not in LOCALES else "invalid_extractor")
         if sample is None and demo_mode and not demo_uploads_enabled:
             raise HTTPException(403, "uploads_disabled")
         if sample is None and request.headers.get("content-encoding", "identity") != "identity":
             raise HTTPException(415, "unsupported")
-        if service.admission.locked():
-            raise HTTPException(429, "busy", headers={"Retry-After": "2"})
-        owner = current_owner(request)
-        await service.admission.acquire()
-        try:
+        if not key:
+            if service.admission.locked():
+                raise StoreError("busy")
+            processing_available(extractor)
+        if intake_slots.locked():
+            raise StoreError("busy")
+
+        async with intake_slots:
             raw = (
-                _sample_bytes(sample)
-                if sample is not None
+                _sample_bytes(sample) if sample is not None
                 else await read_bounded(request, MAX_UPLOAD, "upload_limit")
             )
-            document_id = store.create(raw, locale, owner=owner)
-            task = asyncio.create_task(service.process(document_id, raw, locale, extractor, owner=owner))
-            service.jobs.add(task)
-            task.add_done_callback(service.jobs.discard)
-        except BaseException:
-            service.admission.release()
-            raise
-        return {"documentId": document_id, "status": "processing"}
+            digest = hashlib.sha256(raw).hexdigest()
+            wire = json.dumps([locale, extractor, sample, digest], ensure_ascii=True)
+            operation = (key, hashlib.sha256(wire.encode("ascii")).hexdigest()) if key else None
+            # Run the readiness check only when a new job could be dispatched.
+            if key:
+                try:
+                    store.recover_import(key, owner=owner)
+                    accepted = True
+                except StoreError:
+                    accepted = False
+                if not accepted and not service.admission.locked():
+                    processing_available(extractor)
+            result = store.reserve_import(digest, locale, owner=owner, operation=operation,
+                                          admit=not service.admission.locked())
+            if result.created:
+                await service.admission.acquire()
+                task = asyncio.create_task(service.process(result.document_id, raw, locale, extractor, owner=owner))
+                service.jobs.add(task)
+                task.add_done_callback(service.jobs.discard)
+        return intake_payload(result)
 
     @app.get(API)
     def list_documents(request: Request):

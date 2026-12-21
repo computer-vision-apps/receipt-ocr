@@ -9,11 +9,12 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -40,6 +41,55 @@ def _get_semaphore() -> asyncio.Semaphore:
 
 class PipelineError(Exception):
     pass
+
+
+class OcrStartup:
+    """One fixed, offline sample pass in the serving worker, with observable progress."""
+
+    def __init__(self, engine: OcrEngine, *, deadline: float = 60.0) -> None:
+        self.engine = engine
+        self.deadline = deadline
+        self._started = 0.0
+        self._work: asyncio.Future[None] | None = None
+
+    def start(self) -> None:
+        if self.status() in {"warming_up", "warmup_timeout", "ready"}:
+            return
+        self._started = monotonic()
+        self._work = asyncio.get_running_loop().run_in_executor(_OCR_EXECUTOR, self._warm_sample)
+
+    def _warm_sample(self) -> None:
+        image = cv2.imread(str(ROOT / "evaluation" / "images" / "grocer-01.jpg"), cv2.IMREAD_COLOR)
+        if image is None:
+            raise PipelineError("warmup_failed")
+        self.engine.recognize_page(image)
+
+    def status(self) -> str:
+        if self._work is None:
+            return "warmup_required"
+        if not self._work.done():
+            return "warming_up" if monotonic() - self._started < self.deadline else "warmup_timeout"
+        return "ready" if self._work.exception() is None else "warmup_failed"
+
+    async def close(self) -> None:
+        if self._work is not None:
+            # Native inference cannot be interrupted safely. Keep ownership through shutdown.
+            await asyncio.gather(asyncio.shield(self._work), return_exceptions=True)
+            self._work = None
+
+
+async def run_ocr[T](work: Callable[[], T], timeout: float) -> T:
+    sem = _get_semaphore()
+    async with asyncio.timeout(timeout):
+        await sem.acquire()
+        future = asyncio.get_running_loop().run_in_executor(_OCR_EXECUTOR, work)
+
+        def release(done: asyncio.Future[T]) -> None:
+            sem.release()
+            done.exception()  # Consume late native errors even when the request has timed out.
+
+        future.add_done_callback(release)
+        return await asyncio.shield(future)
 
 
 async def collect(reader, limit, code):
@@ -123,16 +173,8 @@ class Pipeline:
         image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if image is None:
             raise PipelineError("corrupt_input")
-        loop = asyncio.get_running_loop()
-        # Bound OCR concurrency per worker and apply wall-clock deadline.
-        sem = _get_semaphore()
         try:
-            async with asyncio.timeout(self.ocr_timeout):
-                async with sem:
-                    tokens = await loop.run_in_executor(
-                        _OCR_EXECUTOR,
-                        lambda: self.engine.recognize_page(image, page_index=page_index),
-                    )
+            tokens = await run_ocr(lambda: self.engine.recognize_page(image, page_index=page_index), self.ocr_timeout)
         except TimeoutError:
             raise PipelineError("ocr_timeout") from None
         except OcrEngineError as exc:

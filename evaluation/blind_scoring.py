@@ -175,12 +175,16 @@ def publish_files(files: Sequence[tuple[Path, bytes]]) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             staged.append((path, _stage(path, data)))
         for path, temp in staged:
-            os.replace(temp, path)
             published.append(path)
-    except OSError as exc:
-        failed = _restore(published, previous)
+            os.replace(temp, path)
+    except (OSError, KeyboardInterrupt) as exc:
+        # A signal can arrive after replace succeeds but before Python executes the next line.
+        replaced = [path for path, temp in staged if path in published and not temp.exists()]
+        failed = _restore(replaced, previous)
         if failed:
             refuse(f"could not publish results ({exc}) and could not restore {', '.join(map(str, failed))}")
+        if isinstance(exc, KeyboardInterrupt):
+            raise
         refuse(f"could not publish results ({exc}); the previous files were restored")
     finally:
         for _, temp in staged:
@@ -291,16 +295,45 @@ def load_merge_base(path: Path, *, split: str, manifest_sha256: str, receipts: i
     )
     if not same_inputs:
         refuse(f"cannot merge into {path}: it was scored from a different manifest or split; rerun without --merge")
-    if split == BLIND_SPLIT and any(item.get("receipts") != receipts for item in existing["results"]):
+    if split == BLIND_SPLIT and any(
+        not isinstance(item, dict) or item.get("receipts") != receipts for item in existing["results"]
+    ):
         refuse(f"cannot merge into {path}: it holds results over a different number of receipts than the frozen set")
     return dict(existing)
 
 
-def check_matching_pair(summary: Mapping[str, Any], summary_path: Path, rows_path: Path) -> None:
-    """A summary that records its rows' SHA-256 must still sit beside exactly those rows."""
+def check_matching_pair(summary: Mapping[str, Any], summary_path: Path, rows_path: Path) -> dict[str, Any]:
+    """Read the verified bytes once. Only historical CORD summaries can omit the rows digest."""
+    try:
+        raw = rows_path.read_bytes() if rows_path.is_file() else None
+    except OSError as exc:
+        refuse(f"cannot merge into {rows_path}: {exc}")
     expected = summary.get("rowsSha256")
-    if expected is None:  # a legacy CORD summary: nothing was recorded to compare against
-        return
-    actual = sha256_hex(rows_path.read_bytes()) if rows_path.is_file() else None
-    if actual != expected:
+    blind = summary.get("split") == BLIND_SPLIT
+    actual = sha256_hex(raw) if raw is not None else None
+    if (blind and actual is None) or ((blind or expected is not None) and actual != expected):
         refuse(f"cannot merge: {summary_path} and {rows_path} are not a matching pair; rerun without --merge")
+    try:
+        rows = json.loads(raw) if raw is not None else {}
+    except ValueError as exc:
+        refuse(f"cannot merge into {rows_path}: {exc}")
+    if not isinstance(rows, dict):
+        refuse(f"cannot merge into {rows_path}: expected receipt groups")
+    return dict(rows)
+
+
+def check_blind_rows(results: list[dict[str, Any]], rows: Mapping[str, Any], wanted_ids: set[str]) -> None:
+    groups = []
+    for result in results:
+        ocr, mode, extractor = (result.get(key) for key in ("ocr", "mode", "extractor"))
+        if not all(isinstance(value, str) and value for value in (ocr, mode, extractor)):
+            refuse("cannot merge: malformed extractor group in the blind summary")
+        groups.append(f"{'none' if ocr == 'none (OCR-free)' else ocr}/{mode}/{extractor}")
+    if not groups or len(set(groups)) != len(groups) or set(groups) != set(rows):
+        refuse("cannot merge: blind rows and summary name different or repeated extractor groups")
+    for group in groups:
+        records = rows[group]
+        ids = [row.get("id") for row in records if isinstance(row, dict)] if isinstance(records, list) else []
+        if (not isinstance(records, list) or len(records) != len(wanted_ids)
+                or any(not isinstance(fid, str) for fid in ids) or set(ids) != wanted_ids):
+            refuse(f"cannot merge: {group} must contain every frozen receipt ID exactly once")

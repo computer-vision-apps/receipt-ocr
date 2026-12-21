@@ -1,8 +1,12 @@
+import asyncio
 import base64
 import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -497,6 +501,92 @@ def test_demo_visitor_isolation_and_cookie_security(monkeypatch):
             assert bob.get(f"/api/v1/documents/{doc_b}/pages/0/original").status_code == 200
 
 
+def test_serving_ocr_is_warmed_once_before_any_scan(tmp_path, monkeypatch):
+    from threading import Event
+
+    from backend.ocr.doctr_engine import DoctrOcrEngine
+    from backend.pipeline import Pipeline
+
+    entered, finish = Event(), Event()
+    calls = []
+    engine = DoctrOcrEngine()
+    monkeypatch.setattr(engine, "readiness", lambda **_: {"ready": True, "status": "ready"})
+
+    def recognize(_image, **_):
+        calls.append("warmup")
+        entered.set()
+        assert finish.wait(10)
+        return []
+
+    monkeypatch.setattr(engine, "recognize_page", recognize)
+    with TestClient(
+        create_app(tmp_path / "profile", pipeline=Pipeline(tmp_path / "scratch", engine=engine)),
+        base_url="http://127.0.0.1",
+    ) as client:
+        try:
+            ready = client.get("/health/ready")
+            assert ready.status_code == 503
+            assert ready.json()["ocr"]["status"] == "warming_up"
+            assert entered.wait(2)
+            for _ in range(2):
+                assert client.post("/api/v1/ocr/warmup", headers=WRITE_HEADERS).status_code == 202
+            assert client.post("/api/v1/documents?sample=synthetic", headers=WRITE_HEADERS).status_code == 503
+            assert client.get("/api/v1/documents").json() == {"documents": []}
+            assert calls == ["warmup"]
+        finally:
+            finish.set()
+        for _ in range(25):
+            if client.get("/health/ready").status_code == 200:
+                break
+            time.sleep(0.02)
+        assert client.get("/health/ready").status_code == 200
+        assert calls == ["warmup"]
+
+
+def test_ocr_retry_recovers_in_same_process_without_creating_a_receipt(tmp_path, monkeypatch):
+    from backend.ocr.doctr_engine import DoctrOcrEngine
+    from backend.pipeline import Pipeline
+
+    engine = DoctrOcrEngine()
+    state = "missing_weights"
+    attempts = []
+    monkeypatch.setattr(engine, "readiness", lambda **_: {
+        "ready": state != "missing_weights", "status": state if state == "missing_weights" else "ready",
+    })
+
+    def recognize(_image, **_):
+        attempts.append(state)
+        if state != "ready":
+            raise RuntimeError("weights unavailable")
+        return []
+
+    monkeypatch.setattr(engine, "recognize_page", recognize)
+
+    def wait_for(client, expected, count):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            result = client.get("/health/ready").json()["ocr"]["status"]
+            if result == expected and len(attempts) == count:
+                return
+            time.sleep(0.02)
+        raise AssertionError(f"OCR did not reach {expected}: {attempts}")
+
+    with TestClient(
+        create_app(tmp_path / "profile", pipeline=Pipeline(tmp_path / "scratch", engine=engine)),
+        base_url="http://127.0.0.1",
+    ) as client:
+        wait_for(client, "missing_weights", 1)
+        state = "warmup_failed"
+        wait_for(client, "warmup_failed", 1)
+        assert client.post("/api/v1/ocr/warmup", headers=WRITE_HEADERS).status_code == 202
+        wait_for(client, "warmup_failed", 2)
+        state = "ready"
+        assert client.post("/api/v1/ocr/warmup", headers=WRITE_HEADERS).status_code == 202
+        wait_for(client, "ready", 3)
+        assert client.get("/api/v1/documents").json() == {"documents": []}
+        assert attempts == ["missing_weights", "warmup_failed", "ready"]
+
+
 def test_readiness_warmup_missing_corrupt_and_offline_ocr(monkeypatch):
     import socket
     import urllib.request
@@ -750,3 +840,120 @@ def test_blind_freeze_and_lock_closure(tmp_path):
 
 
 
+
+
+def test_import_replays_and_restart_keep_one_job(tmp_path, monkeypatch):
+    class GatedPipeline(StubPipeline):
+        calls = 0
+        release = False
+
+        async def run(self, raw, *, corrected=True, corners=None):
+            self.calls += 1
+            while not self.release:
+                await asyncio.sleep(0.01)
+            return await super().run(raw, corrected=corrected, corners=corners)
+
+    monkeypatch.setenv("RECEIPT_SESSION_SECRET", "test-retained-demo-signing-key")
+    monkeypatch.setenv("RECEIPT_DEMO_RATE_LIMIT", "80")
+    address = "http://127.0.0.1:8050"
+    pipeline = GatedPipeline()
+    app = create_app(tmp_path, pipeline=pipeline, mode="demo", demo_uploads=True)
+    key = str(uuid4())
+    url = "/api/v1/documents"
+    lookup = "/api/v1/imports/" + key
+    headers = {**WRITE_HEADERS, "Idempotency-Key": key}
+    raw = FIXTURE.read_bytes()
+    concurrent = Barrier(2, timeout=8)
+
+    def status_after(client, doc, wanted):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = client.get(url + "/" + doc).json()
+            if result["status"] == wanted:
+                return result
+            time.sleep(0.02)
+        raise AssertionError(f"Document did not reach {wanted}: {result['status']}")
+
+    with TestClient(app, base_url=address) as alice:
+        assert alice.post(url, content=raw, headers=headers).status_code == 403
+        assert alice.get("/api/v1/capabilities").status_code == 200
+        cookie = alice.cookies
+        assert alice.get(lookup).status_code == 404
+
+        def submit():
+            concurrent.wait()
+            return alice.post(url, content=raw, headers=headers)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = [task.result() for task in [pool.submit(submit), pool.submit(submit)]]
+        assert first.status_code == second.status_code == 202
+        assert first.json() == second.json()
+        original = first.json()["documentId"]
+        assert alice.get(lookup).json() == {"documentId": original, "status": "processing"}
+        immediate = alice.post(url, content=raw, headers=headers)
+        assert immediate.status_code == 202 and immediate.json() == first.json()
+
+        for path, body in [
+            (url, b"different bytes"),
+            (url + "?locale=de-DE", raw),
+            (url + "?extractor=donut", raw),
+            (url + "?sample=synthetic", b""),
+        ]:
+            changed = alice.post(path, content=body, headers=headers)
+            assert changed.status_code == 409 and changed.json()["detail"] == "import_conflict"
+        bob = TestClient(app, base_url=address)
+        try:
+            assert bob.get("/api/v1/capabilities").status_code == 200
+            assert bob.get(lookup).status_code == 404
+            denied = bob.post(url, content=raw, headers=headers)
+            assert denied.status_code == 409 and denied.json()["detail"] == "import_conflict"
+            assert bob.get(url).json()["documents"] == []
+        finally:
+            bob.close()
+
+        pipeline.release = True
+        status_after(alice, original, "needs_review")
+        delayed = alice.post(url, content=raw, headers=headers)
+        assert delayed.status_code == 202
+        assert delayed.json() == {"documentId": original, "status": "needs_review"}
+        assert pipeline.calls == 1 and len(alice.get(url).json()["documents"]) == 1
+
+    restarted_pipeline = GatedPipeline()
+    restarted_pipeline.release = True
+    restarted = create_app(tmp_path, pipeline=restarted_pipeline, mode="demo", demo_uploads=True)
+    with TestClient(restarted, base_url=address, cookies=cookie) as alice:
+        assert alice.get(lookup).json() == delayed.json()
+        assert alice.post(url, content=raw, headers=headers).json() == delayed.json()
+        assert restarted_pipeline.calls == 0
+        repeat = alice.post(url, content=raw, headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert repeat.status_code == 202
+        distinct = repeat.json()["documentId"]
+        assert distinct != original
+        status_after(alice, distinct, "needs_review")
+        assert restarted_pipeline.calls == 1
+        assert len(alice.get(url).json()["documents"]) == 2
+        assert raw not in (tmp_path / "receipts.sqlite3").read_bytes()
+        assert alice.delete(url + "/" + original, headers=WRITE_HEADERS).status_code == 204
+        assert alice.get(lookup).status_code == 404
+
+
+def test_interrupted_keyed_import_is_recovered_without_processing_again(tmp_path):
+    from backend.store import Store
+
+    key = str(uuid4())
+    db = Store(tmp_path / "receipts.sqlite3")
+    db.initialize()
+    accepted = db.reserve_import("source", "en-US", owner="local", operation=(key, "request"))
+    app = create_app(tmp_path, pipeline=StubPipeline())
+    with TestClient(app, base_url="http://127.0.0.1:8050") as client:
+        assert client.get("/api/v1/imports/" + key).json() == {
+            "documentId": accepted.document_id, "status": "failed",
+        }
+        doc = "/api/v1/documents/" + accepted.document_id
+        assert client.get(doc).json()["errorCode"] == "interrupted"
+        with db.connect() as conn:
+            conn.execute("UPDATE documents SET expires_at=0 WHERE id=?", (accepted.document_id,))
+        assert client.get("/api/v1/imports/" + key).status_code == 404
+        assert client.get("/api/v1/imports/invalid").status_code == 422
+        assert client.post("/api/v1/documents", headers={**WRITE_HEADERS, "Idempotency-Key": "invalid"},
+                           content=b"receipt").status_code == 422
