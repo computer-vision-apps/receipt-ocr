@@ -48,6 +48,33 @@ async function axe(page) {
   assert.deepEqual(report.violations.map(item => [item.id, item.nodes.map(node => node.target)]), []);
 }
 
+async function phoneSample(browser) {
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const page = await context.newPage();
+  const onScreen = locator => locator.evaluate(node => {
+    const { top } = node.getBoundingClientRect();
+    return top >= 0 && top < document.documentElement.clientHeight;
+  });
+  try {
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Try a synthetic receipt' }).click();
+    const evidence = page.getByRole('heading', { name: 'Receipt evidence' });
+    await evidence.waitFor();
+    assert.equal(await onScreen(evidence), true, 'A phone user must see the receipt they just asked for');
+    await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+    await page.locator('.history button').click();
+    await evidence.waitFor();
+    assert.equal(await onScreen(evidence), true, 'Opening a recent receipt must bring it into view');
+    const { documents: items } = await (await context.request.get(url + documents)).json();
+    for (const { documentId } of items) {
+      await context.request.delete(url + documents + '/' + documentId, { headers: writeHeaders });
+    }
+    console.log('Phone: the sample and a reopened receipt are both on screen.');
+  } finally {
+    await context.close();
+  }
+}
+
 async function lostImport(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
@@ -142,6 +169,7 @@ try {
   await ready();
   const channel = process.env.RECEIPT_BROWSER_CHANNEL ?? (process.platform === 'win32' && !process.env.CI ? 'msedge' : undefined);
   browser = await chromium.launch({ ...(channel ? { channel } : {}), headless: true });
+  await phoneSample(browser);
   await lostImport(browser);
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const page = await desktop.newPage();

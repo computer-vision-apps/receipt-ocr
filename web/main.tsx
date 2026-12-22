@@ -28,6 +28,7 @@ function App() {
   const [refresh, setRefresh] = useState(0);
   const [reviewKey, setReviewKey] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const importing = useRef(false);
@@ -66,6 +67,13 @@ function App() {
     void poll();
     return () => { controller.abort(); clearTimeout(delay); };
   }, [active, refresh]);
+
+  // On a narrow screen the result sits below the form, so bring it into view when it starts and when it is ready.
+  const status = receipt?.status;
+  useEffect(() => {
+    const column = results.current;
+    if (active && column && column.getBoundingClientRect().top > innerHeight / 2) column.scrollIntoView();
+  }, [active, status, refresh]);
 
   function open(id: string) {
     setError('');
@@ -314,7 +322,7 @@ function App() {
             </li>)}</ul>
           </section>}
         </aside>
-        <div className="main-column">
+        <div className="main-column" ref={results}>
           <div role="status" className={announcement === t('saved') ? 'notice success' : 'visually-hidden'}>
             {announcement}
           </div>
